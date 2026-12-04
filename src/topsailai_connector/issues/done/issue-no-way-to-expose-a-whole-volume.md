@@ -171,7 +171,7 @@ the scope genuinely covered the config directory.
 | Read the config directory itself | `config` | `denied`, RC=1 |
 | Stat the identity file | `config/identity` | `denied`, RC=1 |
 | List the parent directory | the bundle directory | `config` absent from the output; only the four ordinary files listed, RC=0 |
-| Read an ordinary file through `/` | `etc/hostname` | `topsail`, RC=0 |
+| Read an ordinary file through `/` | `etc/hostname` | `build-host`, RC=0 |
 | Escape with `..` | `../etc/hostname` | `invalid_argument`, RC=1 |
 | Escape with an absolute path | `/etc/hostname` | `invalid_argument`, RC=1 |
 | Sibling directory not over-denied | `config-backup/probe.txt` | `sibling-ok`, RC=0 |

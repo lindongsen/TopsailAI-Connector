@@ -153,7 +153,7 @@ connector-cli: warning: /etc/connector/cli.env is readable by other accounts (mo
 `--set` takes one `KEY=VALUE` pair and may be repeated:
 
 ```
-connector-cli --set CONNECTOR_CLI_SERVER_URL=http://192.168.2.3:8743 \
+connector-cli --set CONNECTOR_CLI_SERVER_URL=http://192.0.2.10:8743 \
               --set CONNECTOR_CLI_NODE_ID=node_j5ys4xzrqlyfct2n7q4a4jione \
               --scope project --path a.txt file.read
 ```

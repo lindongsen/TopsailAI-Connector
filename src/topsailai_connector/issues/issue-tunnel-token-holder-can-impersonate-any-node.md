@@ -15,7 +15,7 @@ credential — can connect to the Server, claim an **existing** node id, and ans
 requests for that Node with invented content. The CLI reports `rc=0` and prints
 the fabricated bytes as if they were the file.
 
-Measured on 2026-11-20 against the live Server at `192.168.2.3:8743`.
+Measured on 2026-11-20 against the live Server at `192.0.2.10:8743`.
 
 ## Reproduction
 
@@ -24,7 +24,7 @@ Measured on 2026-11-20 against the live Server at `192.168.2.3:8743`.
 ```
 CONNECTOR_NODE_CONFIG_DIR=.tmp/imp/config \
 CONNECTOR_NODE_POLICY_FILE=.tmp/imp/policy.yaml \
-CONNECTOR_NODE_SERVER_URL=ws://192.168.2.3:8743/channel \
+CONNECTOR_NODE_SERVER_URL=ws://192.0.2.10:8743/channel \
 CONNECTOR_NODE_TUNNEL_TOKEN=<tunnel_token> \
   ./bin/connector-node run
 -> node_id=node_xm6lqoluutyi2ezczl4y2zkfrm

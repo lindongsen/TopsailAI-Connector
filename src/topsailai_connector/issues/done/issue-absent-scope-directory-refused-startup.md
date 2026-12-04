@@ -79,7 +79,7 @@ process stayed alive. A mixed policy served the present scope and refused the
 absent one. A directory created after startup was not adopted until the restart,
 which then served it.
 
-Windows (`administrator@192.168.2.6`, only `C:` present): a policy naming `E:\`,
+Windows (`administrator@192.0.2.11`, only `C:` present): a policy naming `E:\`,
 `F:\` and an absent `C:\` subdirectory started, all three operations answered
 `not_found`, and the process stayed alive. Existing `C:\` remained fatal, which is
 the contrast the tolerance must preserve.

@@ -9,22 +9,22 @@ created: 2026-11-20
 
 ## Symptom
 
-A Node started with `ws://192.168.2.3:8743/channel` prints:
+A Node started with `ws://192.0.2.10:8743/channel` prints:
 
 ```
 To reach this node from a CLI, set:
-  CONNECTOR_CLI_SERVER_URL=https://192.168.2.3:8743
+  CONNECTOR_CLI_SERVER_URL=https://192.0.2.10:8743
 ```
 
 Copying that line and calling the CLI fails:
 
 ```
-connector-cli: call server: Post "https://192.168.2.3:8743/v1/nodes/node_.../operations":
+connector-cli: call server: Post "https://192.0.2.10:8743/v1/nodes/node_.../operations":
 http: server gave HTTP response to HTTPS client
 rc=1
 ```
 
-The same request with `http://192.168.2.3:8743` returns `rc=0`.
+The same request with `http://192.0.2.10:8743` returns `rc=0`.
 
 ## Root cause
 
@@ -49,7 +49,7 @@ is `http://`; `wss://` is a TLS WebSocket and its counterpart is `https://`.
 asserts the wrong answer as the expected value:
 
 ```go
-{"ws with channel path", "ws://192.168.2.3:8743/channel", "https://192.168.2.3:8743"},
+{"ws with channel path", "ws://192.0.2.10:8743/channel", "https://192.0.2.10:8743"},
 ```
 
 The test passes because it encodes the defect. This is the "a test can encode the
@@ -102,7 +102,7 @@ an address with no scheme keeps `https://` as the safe default.
 
 The test that encoded the defect was corrected rather than supplemented.
 `TestCLIServerURLRewritesTheChannelAddress` asserted
-`{"ws with channel path", "ws://192.168.2.3:8743/channel", "https://192.168.2.3:8743"}`,
+`{"ws with channel path", "ws://192.0.2.10:8743/channel", "https://192.0.2.10:8743"}`,
 which is the wrong answer written down as the expected value, so it passed for as
 long as the defect existed. Two `ws` cases were added beside it, and a new
 `TestRunNodeWithOutputPrintsThePlaintextCLIAddress` dials `ws://` and asserts both
@@ -116,8 +116,8 @@ integration test and the three `ws` sub-cases. The file was restored and its md5
 compared with the pre-mutation value.
 
 Live evidence on Windows: a Node started from the rebuilt desktop binary with
-`ws://192.168.2.3:8743/channel` printed
-`CONNECTOR_CLI_SERVER_URL=http://192.168.2.3:8743`, and that printed line used
+`ws://192.0.2.10:8743/channel` printed
+`CONNECTOR_CLI_SERVER_URL=http://192.0.2.10:8743`, and that printed line used
 unchanged returned `rc=0` for `file.stat` and `file.read`. The same line with
 `https://` returns `rc=1` with `http: server gave HTTP response to HTTPS client`.
 

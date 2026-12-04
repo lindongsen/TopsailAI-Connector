@@ -1,5 +1,5 @@
 # Author: DawsonLin
-# Purpose: Run the Connector Server on gd-dev.
+# Purpose: Run the Connector Server on build-host.
 #
 # Two decisions are deliberate:
 #
@@ -22,9 +22,9 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        # The deployment host cannot reach Docker Hub, so the base image comes
-        # from the local registry. A host with Docker Hub access overrides this.
-        BASE_IMAGE: ${BASE_IMAGE:-192.168.2.3:5000/alpine:latest}
+        # Defaults to Docker Hub so a fresh clone builds anywhere. A host that
+        # cannot reach Docker Hub overrides this with a reachable registry.
+        BASE_IMAGE: ${BASE_IMAGE:-alpine:latest}
     image: ${IMAGE_TAG:-connector-server:local}
     container_name: connector-server
     restart: unless-stopped

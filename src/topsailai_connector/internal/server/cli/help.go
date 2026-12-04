@@ -80,7 +80,7 @@ OPERATIONS
 
 FLAGS
   --server URL
-        Base URL of the Server, for example http://192.168.2.3:8743 or
+        Base URL of the Server, for example http://192.0.2.10:8743 or
         https://connector.example.com:8443. A trailing slash is tolerated.
         Environment: CONNECTOR_CLI_SERVER_URL
 
@@ -296,7 +296,7 @@ EXAMPLES
 
   Override one value for a single call:
 
-    {{program}} --server http://192.168.2.3:8743 --scope project --path notes.md file.read
+    {{program}} --server http://192.0.2.10:8743 --scope project --path notes.md file.read
 
   Print the envelope for a script:
 

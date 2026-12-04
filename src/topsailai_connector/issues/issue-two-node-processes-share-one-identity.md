@@ -25,7 +25,7 @@ matching half of the loop:
 
 ```
 level=INFO  msg="handshake accepted" node_id=node_ysj64hfylk2ke3aui65fygln2e generation=344
-level=INFO  msg="channel established" node_id=node_ysj64hfylk2ke3aui65fygln2e server=ws://192.168.2.3:18444/channel
+level=INFO  msg="channel established" node_id=node_ysj64hfylk2ke3aui65fygln2e server=ws://192.0.2.10:18444/channel
 level=WARN  msg="channel ended" error="websocket: close 1006 (abnormal closure): unexpected EOF" retry_in=5s
 level=INFO  msg="handshake accepted" node_id=node_ysj64hfylk2ke3aui65fygln2e generation=346
 ```

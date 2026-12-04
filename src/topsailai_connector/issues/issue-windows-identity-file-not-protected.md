@@ -141,7 +141,7 @@ the real code path, then its security descriptor was read with `Get-Acl`:
 ```
 Path   : C:\connector\config\identity
 Owner  : BUILTIN\Administrators
-Group  : i-rxrgnhw9\None
+Group  : <instance-id>\None
 Access : NT AUTHORITY\SYSTEM Allow  FullControl
          BUILTIN\Administrators Allow  FullControl
          BUILTIN\Users Allow  ReadAndExecute, Synchronize

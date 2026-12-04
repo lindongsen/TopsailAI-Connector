@@ -642,7 +642,7 @@ func TestRunNodeWithOutputNamesTheServerAndTheClientVariables(t *testing.T) {
 // tell a mapped scheme from an unconditional one.
 func TestRunNodeWithOutputPrintsThePlaintextCLIAddress(t *testing.T) {
 	configDir := setNodeEnvironment(t)
-	t.Setenv("CONNECTOR_NODE_SERVER_URL", "ws://192.168.2.3:8743/channel")
+	t.Setenv("CONNECTOR_NODE_SERVER_URL", "ws://192.0.2.10:8743/channel")
 	t.Setenv("CONNECTOR_NODE_POLICY_FILE", writeNodePolicy(t, configDir))
 
 	signals := make(chan os.Signal, 1)
@@ -655,8 +655,8 @@ func TestRunNodeWithOutputPrintsThePlaintextCLIAddress(t *testing.T) {
 	printed := buffer.String()
 
 	for _, want := range []string{
-		"server        : ws://192.168.2.3:8743/channel",
-		"CONNECTOR_CLI_SERVER_URL=http://192.168.2.3:8743",
+		"server        : ws://192.0.2.10:8743/channel",
+		"CONNECTOR_CLI_SERVER_URL=http://192.0.2.10:8743",
 	} {
 		if !strings.Contains(printed, want) {
 			t.Fatalf("stdout = %q, want %q", printed, want)
@@ -680,9 +680,9 @@ func TestCLIServerURLRewritesTheChannelAddress(t *testing.T) {
 		want    string
 	}{
 		{"wss with channel path", "wss://cloud.example.com:8443/channel", "https://cloud.example.com:8443"},
-		{"ws with channel path", "ws://192.168.2.3:8743/channel", "http://192.168.2.3:8743"},
-		{"ws with trailing slash", "ws://192.168.2.3:8743/", "http://192.168.2.3:8743"},
-		{"ws with no path", "ws://192.168.2.3:8743", "http://192.168.2.3:8743"},
+		{"ws with channel path", "ws://192.0.2.10:8743/channel", "http://192.0.2.10:8743"},
+		{"ws with trailing slash", "ws://192.0.2.10:8743/", "http://192.0.2.10:8743"},
+		{"ws with no path", "ws://192.0.2.10:8743", "http://192.0.2.10:8743"},
 		{"wss with trailing slash", "wss://cloud.example.com/", "https://cloud.example.com"},
 		{"wss with no path", "wss://cloud.example.com", "https://cloud.example.com"},
 	}

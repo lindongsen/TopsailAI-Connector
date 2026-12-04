@@ -17,7 +17,7 @@ was gone, so it could never be restarted and nothing could ever clean it up.
 ```
 PID 888270  PPID 1296094 (/pause)  started Tue Nov 10 17:03:39 2026
   exe=/tmp/connector-integration-3957164288/connector-node (deleted)
-  cwd=/TopsailAI/src/topsailai_connector/tests/integration
+  cwd=<project>/tests/integration
   state=Sl  cpu=0.0%  listening=none  fds=6
 ```
 

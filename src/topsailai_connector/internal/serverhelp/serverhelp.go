@@ -217,7 +217,7 @@ EXAMPLES
   Call a Node. Every value below is required, and the flags come before the
   operation name:
 
-    CONNECTOR_CLI_SERVER_URL=http://192.168.2.3:8743 \
+    CONNECTOR_CLI_SERVER_URL=http://192.0.2.10:8743 \
     CONNECTOR_CLI_CLIENT_CREDENTIAL=operator-dawson.<secret> \
     CONNECTOR_CLI_NODE_ID=node_7f3a...9c1e \
     CONNECTOR_CLI_NODE_CREDENTIAL=bundle-caller.<secret> \
@@ -334,7 +334,7 @@ DESCRIPTION
 
 FLAGS
   --server URL
-        Base URL of the Server, for example http://192.168.2.3:8743.
+        Base URL of the Server, for example http://192.0.2.10:8743.
         Environment: CONNECTOR_CLI_SERVER_URL
 
   --node-id ID
@@ -425,7 +425,7 @@ EXAMPLES
   Every value can come from the environment instead, so a script can export them
   once:
 
-    CONNECTOR_CLI_SERVER_URL=http://192.168.2.3:8743 \
+    CONNECTOR_CLI_SERVER_URL=http://192.0.2.10:8743 \
     CONNECTOR_CLI_CLIENT_CREDENTIAL=operator.<secret> \
     CONNECTOR_CLI_NODE_ID=node_7f3a...9c1e \
     CONNECTOR_CLI_NODE_CREDENTIAL=caller.<secret> \

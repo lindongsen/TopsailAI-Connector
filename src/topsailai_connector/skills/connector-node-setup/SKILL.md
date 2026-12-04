@@ -1109,7 +1109,7 @@ a restart:
 
 ```
 connector-node> server
-server: ws://192.168.2.3:8743/channel
+server: ws://192.0.2.10:8743/channel
 connector-node> server ws://other-host:8743/channel
 server: ws://other-host:8743/channel
 the live channel is dropped and the node dials the new address
@@ -1128,7 +1128,7 @@ address in force is left alone:
 connector-node> server http://other-host:8743/channel
 error: the address "http://other-host:8743/channel" is not usable: "http://other-host:8743/channel" has scheme "http", want wss or ws
 connector-node> server
-server: ws://192.168.2.3:8743/channel
+server: ws://192.0.2.10:8743/channel
 ```
 
 `show config` and `show status` report the address in force, so they agree with

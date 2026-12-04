@@ -40,8 +40,8 @@ reading it back through the fence:
 file.read  .../topsailai-connector.bak-bearer-20261111/credentials.yaml
   -> version: 1
      credentials:
-         - key_id: key_ncofi1iiwzmd-vphaz4xuq
-           secret: 9FakrYd6-B1UFcAGNDvs6N-nYUyTuUUNuVtPMPNWcik
+         - key_id: <redacted>
+           secret: <redacted>
   rc=0
 ```
 

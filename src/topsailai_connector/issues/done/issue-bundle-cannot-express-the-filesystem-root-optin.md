@@ -21,7 +21,7 @@ naming a drive root was refused by the script rather than passed through.
 ## Impact
 
 The opt-in was unreachable on the delivery path the operator actually uses. The
-Windows deployment on `gd-dev-windows` runs from a bundle, so the fourteen
+Windows deployment on `build-host-windows` runs from a bundle, so the fourteen
 per-directory scopes remained the only way to cover that volume, with the two gaps
 recorded in `issues/done/issue-no-way-to-expose-a-whole-volume.md`: files directly
 under the volume root were unreachable, and a top-level directory created later was
@@ -94,7 +94,7 @@ Linux, on this build host:
 | Generated policy | `allow_filesystem_root: true` and `root: path: "/"` |
 | Invalid value | `PACKAGE_ALLOW_FILESYSTEM_ROOT=true` -> rc=2, message names the flag |
 
-Windows, on the real host `gd-dev-windows` (192.168.2.6, `i-rxrgnhw9`) over SSH:
+Windows, on the real host `build-host-windows` (192.0.2.11, `<instance-id>`) over SSH:
 
 | Check | Result |
 |---|---|

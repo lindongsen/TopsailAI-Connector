@@ -22,7 +22,7 @@ const (
 // that is about one property does not fail on a missing unrelated field.
 func setRequiredEnvironment(t *testing.T) {
 	t.Helper()
-	t.Setenv("CONNECTOR_CLI_SERVER_URL", "http://192.168.2.3:8743")
+	t.Setenv("CONNECTOR_CLI_SERVER_URL", "http://192.0.2.10:8743")
 	t.Setenv("CONNECTOR_CLI_NODE_ID", "node_ysj64hfylk2ke3aui65fygln2e")
 	t.Setenv("CONNECTOR_CLI_CLIENT_CREDENTIAL", validClientCredential)
 	t.Setenv("CONNECTOR_CLI_NODE_CREDENTIAL", validNodeCredential)

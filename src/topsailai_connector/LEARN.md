@@ -700,7 +700,7 @@ AI reflection archive, not here.
 - The embedded URL cannot be edited. It is stored in the binary's data section by
   `-ldflags -X`, so the artifact must be rebuilt and redeployed. Confirm the new
   value without running the binary:
-  `strings bin/connector-node-windows-amd64.exe | grep -F 'ws://192.168.2.3:8743/channel'`.
+  `strings bin/connector-node-windows-amd64.exe | grep -F 'ws://192.0.2.10:8743/channel'`.
 - The container-internal listen address does not move. `CONNECTOR_SERVER_LISTEN`
   stays `0.0.0.0:8443` and only the host mapping changes, so the healthcheck
   (`nc -z 127.0.0.1 8443`) and the single-listener design are untouched. A change

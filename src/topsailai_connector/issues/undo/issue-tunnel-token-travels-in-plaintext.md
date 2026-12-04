@@ -16,7 +16,7 @@ recoverable form. The HMAC migration replaced the client and node credentials
 with signed proofs, but the channel handshake was explicitly out of scope, so
 `tunnel_token` still travels as a value rather than as a proof.
 
-Measured on `gd-dev` (`192.168.2.3`) with `tcpdump -i eth0 -s 0 tcp port 18444`,
+Measured on `build-host` (`192.0.2.10`) with `tcpdump -i eth0 -s 0 tcp port 18444`,
 capturing a Node reconnect:
 
 ```

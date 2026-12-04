@@ -2,9 +2,9 @@
 # Follows the common project structure convention: the workspace is the project
 # folder itself, so source code lives directly under this directory.
 
-workspace: "/TopsailAI-Connector/src/topsailai_connector"
-ProjectFolder: "/TopsailAI-Connector/src/topsailai_connector"
-ProjectRootFolder: "/TopsailAI-Connector"
+workspace: "."
+ProjectFolder: "."
+ProjectRootFolder: "../.."
 ProjectCode: "connector"
 name: "TopsailAI Connector"
 description: >-
