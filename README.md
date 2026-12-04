@@ -160,4 +160,4 @@ behaviour and are not a promise of the current build.
 MIT. See LICENSE. Questions and reports are welcome through the repository's
 issue tracker.
 
-Developers: see docs/DEVELOPMENT.md.
+Developers: see src/topsailai_connector/docs/DEVELOPMENT.md.

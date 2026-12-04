@@ -15,6 +15,7 @@ description: >-
 programming_language: go
 
 docs: # Collaborative documents between components; keep them updated and aligned.
+  - docs/DEVELOPMENT.md
   - docs/permission-design.md
   - docs/API.md
   - docs/Environment_Variables.md
@@ -35,6 +36,7 @@ workspace_project_structure: |
     - node/ # Personal computer implementation
 
   - docs/ # DocsFolder, Store documents
+    - DEVELOPMENT.md # Setup, build, run, test, packaging and deployment
     - permission-design.md # Three-secret contract, client and node credentials, path fence, policy file
     - API.md # CLI HTTP API: endpoint, headers, error codes, routing
     - Environment_Variables.md # Comprehensive reference for all environment variables used

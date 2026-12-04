@@ -138,4 +138,4 @@ Linux、macOS 與 Windows。資料夾範圍在三個平台上以相同方式運�
 
 MIT，詳見 LICENSE。問題與回報歡迎透過儲存庫的議題追蹤器提出。
 
-開發者請見 docs/DEVELOPMENT.md。
+開發者請見 src/topsailai_connector/docs/DEVELOPMENT.md。

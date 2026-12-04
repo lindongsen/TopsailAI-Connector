@@ -98,6 +98,7 @@ case-insensitive deny-list comparison; they are listed in
 
 | Document | Contents |
 |---|---|
+| `docs/DEVELOPMENT.md` | Setup, build, run, test, packaging and deployment |
 | `docs/permission-design.md` | The three credentials, the node identity and credential split, the path fence, the policy file |
 | `docs/API.md` | CLI HTTP API: endpoint, both proof headers, error codes, routing |
 | `docs/Environment_Variables.md` | Configuration surface and the accepted trade-off of the tunnel token in the environment |
@@ -131,7 +132,7 @@ topsailai_connector/
 │   ├── security/           # permission vocabulary shared by both sides
 │   ├── server/             # cloud-side implementation
 │   └── node/               # personal-computer implementation
-├── docs/                   # design documents
+├── docs/                   # development guide and design documents
 ├── features/               # user-visible behaviour
 ├── issues/                 # pending, resolved and ignored issues
 ├── skills/                 # operator and user facing skills

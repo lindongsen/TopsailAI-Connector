@@ -30,7 +30,7 @@ src/topsailai_connector/
 │   ├── nodehelp/           node help text
 │   └── serverhelp/         server help text
 ├── docker/                 container build resources
-├── docs/                   design documents and test cases
+├── docs/                   development guide, design documents and test cases
 ├── features/               user-visible behaviour
 ├── issues/                 pending, resolved and ignored issues
 ├── packaging/              bundle scripts and the recipient's instructions
@@ -148,6 +148,7 @@ through the compose file, so a committed compose file cannot leak one.
 
 | Document | Contents |
 |---|---|
+| `docs/DEVELOPMENT.md` | This guide: setup, build, run, test, packaging and deployment |
 | `docs/permission-design.md` | The three credentials, the node identity and credential split, the path fence, the policy file |
 | `docs/API.md` | CLI HTTP API: endpoint, both proof headers, error codes, routing |
 | `docs/Environment_Variables.md` | Configuration surface and the accepted trade-off of the tunnel token in the environment |
