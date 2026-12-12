@@ -29,6 +29,15 @@ go.work.sum
 # env file
 .env
 
+# Build output and scratch directories at the repository root. The project
+# folder ignores the same names; the root Makefile forwards to it, so a run
+# started from the root can leave artifacts at either level.
+bin/
+.tmp/
+.task/
+.coverage
+*.log
+
 # Editor/IDE
 # .idea/
 # .vscode/

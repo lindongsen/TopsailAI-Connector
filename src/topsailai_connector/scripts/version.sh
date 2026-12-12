@@ -202,7 +202,20 @@ commit_time=$(TZ=UTC git -C "$project_dir" show -s --format=%cd --date=format:%Y
 # the project folder because that is where the build reads source from; a scratch
 # directory elsewhere in the repository is a property of the checkout, not of the
 # product, and the release guard states that distinction separately.
-if [ -n "$(git -C "$project_dir" status --porcelain -- . 2>/dev/null)" ]; then
+#
+# The resolved VERSION file is added to the scope, because the version has one
+# home at the repository root and the project folder reaches it through a
+# relative symlink. A scope of `.` alone cannot see a change to a file outside
+# the project folder, so an edited VERSION would be reported as `clean` while the
+# build would stamp a different version. Measured 2026-12-13: with the root
+# VERSION modified, `git status --porcelain -- .` from the project folder printed
+# nothing, while the same command scoped to the file printed ` M VERSION`.
+#
+# When VERSION is a real file inside the project folder, as it is in the scratch
+# repositories the version suite builds, the resolved path is already inside the
+# scope and naming it again changes nothing.
+version_real=$(realpath "$version_file" 2>/dev/null) || version_real=
+if [ -n "$(git -C "$project_dir" status --porcelain -- . "$version_real" 2>/dev/null)" ]; then
     tree_state=dirty
 else
     tree_state=clean

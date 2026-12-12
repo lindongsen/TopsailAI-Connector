@@ -248,6 +248,10 @@ would have no way back in without editing the file by hand.
 make build
 ```
 
+Run it from the repository root or from this directory; the root `Makefile`
+forwards every target here, and `VERSION` lives at the root as the single source
+of truth.
+
 Binaries are written to `bin/`. Test artifacts are written to `.tmp/`, which is
 ignored by git.
 

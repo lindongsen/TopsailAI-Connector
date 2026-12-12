@@ -2,8 +2,12 @@
 
 Setup, build, run and test for TopsailAI Connector.
 
-The project workspace is `src/topsailai_connector/`. Every command below runs
-from that directory.
+The repository is the release unit: one repository, one product, one version,
+one tag. `VERSION` and the release `Makefile` therefore live at the repository
+root, and every command below runs from there. The build logic itself stays in
+`src/topsailai_connector/`, which is code organisation rather than a release
+boundary; the root `Makefile` forwards each target to it, so `make build` from
+the root and `make build` from the project folder do the same thing.
 
 ## Requirements
 
@@ -15,28 +19,38 @@ from that directory.
 ## Layout
 
 ```text
-src/topsailai_connector/
-├── cmd/
-│   ├── connector-server/   cloud-side entry point, also carries the CLI
-│   ├── connector-node/     personal-computer entry point
-│   └── connector-cli/      CLI entry point
-├── internal/
-│   ├── protocol/           wire contract shared by both sides
-│   ├── security/           permission vocabulary shared by both sides
-│   ├── server/             cloud-side implementation
-│   ├── node/               personal-computer implementation
-│   ├── envfile/            environment file loading
-│   ├── helpdispatch/       help routing
-│   ├── nodehelp/           node help text
-│   └── serverhelp/         server help text
-├── docker/                 container build resources
-├── docs/                   development guide, design documents and test cases
-├── features/               user-visible behaviour
-├── issues/                 pending, resolved and ignored issues
-├── packaging/              bundle scripts and the recipient's instructions
-├── skills/                 one guide per audience
-└── tests/                  unit, integration, bdd, e2e and shared fixtures
+TopsailAI-Connector/          repository root, the release unit
+├── VERSION                   base product version, the single source of truth
+├── Makefile                  forwards every target to src/topsailai_connector/
+└── src/topsailai_connector/  the Go module
+    ├── VERSION               relative symlink to ../../VERSION
+    ├── Makefile              the real build logic
+    ├── cmd/
+    │   ├── connector-server/   cloud-side entry point, also carries the CLI
+    │   ├── connector-node/     personal-computer entry point
+    │   └── connector-cli/      CLI entry point
+    ├── internal/
+    │   ├── protocol/           wire contract shared by both sides
+    │   ├── security/           permission vocabulary shared by both sides
+    │   ├── server/             cloud-side implementation
+    │   ├── node/               personal-computer implementation
+    │   ├── envfile/            environment file loading
+    │   ├── helpdispatch/       help routing
+    │   ├── nodehelp/           node help text
+    │   └── serverhelp/         server help text
+    ├── docker/                 container build resources
+    ├── docs/                   development guide, design documents and test cases
+    ├── features/               user-visible behaviour
+    ├── issues/                 pending, resolved and ignored issues
+    ├── packaging/              bundle scripts and the recipient's instructions
+    ├── skills/                 one guide per audience
+    └── tests/                  unit, integration, bdd, e2e and shared fixtures
 ```
+
+`src/topsailai_connector/VERSION` is a relative symlink, not a second copy, so
+the version still has exactly one home. The link is relative so a checkout works
+at any path, and the build resolves it before reading, so a tool that opens the
+project-folder path gets the root value.
 
 `internal/` is deliberate: the Go compiler refuses an import from outside the
 module, so the node binary cannot accidentally carry server code and the server
@@ -81,10 +95,18 @@ into `check` explicitly so it cannot rot.
 
 ## Version
 
-`VERSION` holds the base product version and nothing else, for example `0.1.0`.
-It is the single source of truth: no script, no recipe and no build flag derives
-the product version from anywhere else, and `git describe` is never used because
-it answers "which tag is nearest", which varies by checkout and by fetched tags.
+`VERSION` at the repository root holds the base product version and nothing
+else, for example `0.1.0`. It is the single source of truth: no script, no recipe
+and no build flag derives the product version from anywhere else, and
+`git describe` is never used because it answers "which tag is nearest", which
+varies by checkout and by fetched tags.
+
+The project folder reaches that one file through the relative symlink
+`src/topsailai_connector/VERSION -> ../../VERSION`, so a tool that opens the
+project-folder path reads the root value and no second copy exists. The build
+resolves the link before reading, and the release guard compares the resolved
+file against `HEAD`, so a broken or retargeted link is refused rather than
+silently stamping a different version.
 
 Three strings come from that one file:
 

@@ -125,12 +125,37 @@ release_version=$(bash "$script_dir/version.sh" "${version_args[@]}" --print rel
 # --- The version must be committed ------------------------------------------
 # A tag names a commit. If VERSION is not in that commit, the tag would name a
 # release whose own source does not state the version it released.
-version_path=$(git -C "$project_dir" ls-files --full-name VERSION 2>/dev/null) ||
-    fail "cannot list the tracked files of $project_dir"
+#
+# VERSION is a relative symlink to the repository-root file, because the
+# repository is the release unit and the version has one home. The comparison
+# therefore has to be made against the file the link resolves to, not against
+# the link: `git show HEAD:<path>` on a symlink returns the link text
+# (`../../VERSION`), so comparing it with the version would refuse every
+# releasable tree. Measured 2026-12-13 in a scratch repository.
+#
+# Both paths are checked, because both are part of the commit: the real file
+# holds the version, and the link is what makes the project folder answer with
+# it. A commit that tracked only one of them would leave the other absent from
+# the tagged source.
+version_link="$project_dir/VERSION"
+version_real=$(realpath "$version_link" 2>/dev/null) || version_real=
+[ -n "$version_real" ] ||
+    fail "$version_link does not resolve; it must point at the repository-root VERSION file"
+
+repo_root=$(git -C "$project_dir" rev-parse --show-toplevel 2>/dev/null) || repo_root=
+[ -n "$repo_root" ] ||
+    fail "cannot find the repository root of $project_dir"
+
+version_path=$(git -C "$repo_root" ls-files --full-name -- "$version_real" 2>/dev/null) ||
+    fail "cannot list the tracked files of $repo_root"
 [ -n "$version_path" ] ||
     fail "VERSION is not tracked by git, so no commit contains it; add and commit it before releasing"
 
-head_version=$(git -C "$project_dir" show "HEAD:$version_path" 2>/dev/null) || head_version=
+link_path=$(git -C "$repo_root" ls-files --full-name -- "$version_link" 2>/dev/null) || link_path=
+[ -n "$link_path" ] ||
+    fail "$version_link is not tracked by git, so the project folder would have no version in the tagged commit; add and commit it before releasing"
+
+head_version=$(git -C "$repo_root" show "HEAD:$version_path" 2>/dev/null) || head_version=
 [ -n "$head_version" ] ||
     fail "HEAD does not contain [$version_path]; commit VERSION before releasing"
 
