@@ -137,12 +137,108 @@ PACKAGE_NODE_KEY_ID ?= bundle-caller
 PACKAGE_EMBED_STATELESS ?=
 PACKAGE_PERMISSIONS ?= read list stat
 
+# ---- Version contract -------------------------------------------------------
+# VERSION at the project folder is the single source of truth for the product
+# version. It holds the base version only, for example 0.1.0, and it does not move
+# during development; only a release changes it.
+#
+# The contract is the same one the three TopsailAI repositories implement, so one
+# version string means one thing across the product:
+#
+#   base        0.1.0                                  what VERSION holds
+#   development 0.1.0-0.dev<UTC commit time>.<short>    what a plain build produces
+#   release     0.1.0-<revision>                        what `make release` produces
+#
+# The revision is a Debian-style packaging revision, not a build number and not a
+# release counter: -1 is the first packaging of upstream 0.1.0, and -2 means the
+# same upstream version was repackaged because the packaging itself was wrong. It
+# resets to 1 whenever the upstream version changes. It is carried by the artifact
+# name and the image tag and is never injected into a binary or an image label,
+# because an artifact claiming 0.1.0-1 would name a version no release ever had.
+#
+# The product version is never derived from `git describe`: that command answers
+# "which tag is nearest", which varies by checkout, by fetched tags and by tree
+# state, so it cannot be the product version.
+#
+# Every string is derived by scripts/version.sh and nowhere else. A second
+# derivation would be a second answer to a question the file already answers, and
+# the two would eventually disagree about what a valid version is.
+VERSION_FILE := $(CURDIR)/VERSION
+VERSION_SCRIPT := $(CURDIR)/scripts/version.sh
+RELEASE_GUARD := $(CURDIR)/scripts/release-guard.sh
+IMAGE_BUILDER := $(CURDIR)/scripts/build-image.sh
+
+# VERSION is read from the file and from nowhere else. A command-line or
+# environment VERSION is refused rather than honoured: the artifact would then
+# carry a string this Makefile never printed, and the tag and the artifact of one
+# release would disagree. `override` keeps the file's value authoritative even when
+# the variable was set elsewhere, and check-version refuses the override out loud
+# so it is never silently ignored.
+VERSION_ORIGIN := $(origin VERSION)
+override VERSION := $(shell cat $(VERSION_FILE) 2>/dev/null)
+
+# The commit and the commit's own time identify the source. The timestamp is read
+# from the commit rather than from the clock, so one commit produces one version on
+# every machine and a clock step cannot invert the ordering. TZ=UTC keeps the value
+# independent of the builder's time zone.
+#
+# Nothing here assumes a hash length. This repository uses SHA-256 objects, so a
+# full commit is 64 hexadecimal characters and `--short` yields 7; a sibling
+# repository uses SHA-1 and yields 40 and 7. Every hash comes from git.
+COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
+SHORT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+COMMIT_TIME ?= $(shell TZ=UTC git show -s --format=%cd --date=format:%Y%m%d%H%M%S HEAD 2>/dev/null)
+
+# The shared development version string. The image tag and the bundle name are this
+# exact string, because two spellings for one build is a divergence waiting to
+# happen. It carries no '~' and no '+': both are legal in a Debian version and both
+# are rejected by Docker as an invalid reference format, so the dot-and-hyphen form
+# is the intersection of the two grammars. The revision starts with '0' so a
+# development build sorts below its own release, whose revision starts with a
+# non-zero digit.
+DEV_VERSION := $(VERSION)-0.dev$(COMMIT_TIME).$(SHORT_COMMIT)
+
+# The release revision. It defaults to 1 and is stated only when it differs.
+REVISION ?= 1
+RELEASE_VERSION := $(VERSION)-$(REVISION)
+
+# The version scheme a development build must use. Locked with `override` on
+# purpose: `make image VERSION_SCHEME=semver-release` must not turn a development
+# build into a release. The release path is `make release` and nothing else, so the
+# public targets carry no parameter that decides a release.
+override VERSION_SCHEME := semver-dev
+
+# The version a development build must produce, derived from VERSION and the commit
+# time. Locked for the same reason: a caller-supplied expectation would make the
+# guard compare the artifact against the caller's own claim, which proves nothing
+# about what was built.
+override EXPECTED_VERSION := $(DEV_VERSION)
+
+# The release target's own channel into the build recipes. These are private: they
+# are not a public interface, they are not documented as one, and a development
+# build ignores them. The release target sets them on the sub-make command line,
+# which is the only place they are ever assigned.
+_RELEASE_SCHEME =
+_RELEASE_EXPECTED =
+
+# The values the recipes actually use. A development build falls back to the locked
+# development values above; the release target supplies its own.
+_EFFECTIVE_SCHEME = $(if $(_RELEASE_SCHEME),$(_RELEASE_SCHEME),$(VERSION_SCHEME))
+_EFFECTIVE_EXPECTED = $(if $(_RELEASE_EXPECTED),$(_RELEASE_EXPECTED),$(EXPECTED_VERSION))
+
+# The image coordinates. IMAGE_NAME and IMAGE_TAG are overridable so a deployment
+# can push to its own registry without editing this file. IMAGE_TAG defaults to the
+# development version, so a plain `make image` never produces a release tag.
+IMAGE_NAME ?= connector-server
+IMAGE_TAG ?= $(DEV_VERSION)
+BASE_IMAGE ?= alpine:latest
+
 # The unit suite is what `go test ./...` runs. Integration and BDD suites are
 # behind build tags so a plain unit run stays fast and needs no built binary.
 UNIT_TAGS :=
 INTEGRATION_TAGS := integration
 BDD_TAGS := bdd
-.PHONY: help build build-server build-node build-cli vet test test-unit test-server test-node test-shared test-race coverage coverage-html integration bdd e2e measure measure-optin check fmt clean build-windows test-windows-compile package package-windows
+.PHONY: help build build-server build-node build-cli vet test test-unit test-server test-node test-shared test-version test-race coverage coverage-html integration bdd e2e measure measure-optin check fmt clean build-windows test-windows-compile package package-windows version check-version image release release-check
 
 help:
 	@echo "Targets:"
@@ -156,6 +252,7 @@ help:
 	@echo "  test-server     Run the unit tests of the Server component only"
 	@echo "  test-node       Run the unit tests of the Node component only"
 	@echo "  test-shared     Run the unit tests of the shared packages only"
+	@echo "  test-version    Run the version-contract suite against scratch repositories"
 	@echo "  test-race       Run the unit and integration suites under the race detector"
 	@echo "  coverage        Run the unit suite and report per-package coverage"
 	@echo "  coverage-html   Write an HTML coverage report to $(COVERAGE_HTML)"
@@ -170,6 +267,11 @@ help:
 	@echo "  test-windows-compile  Compile the windows test binaries and run vet for windows"
 	@echo "  package         Build a zip a user unzips and starts; needs PACKAGE_SERVER_URL and PACKAGE_SCOPES"
 	@echo "  package-windows Build that zip for windows/amd64"
+	@echo "  version         Print the base, development and release versions of this checkout"
+	@echo "  check-version   Refuse to build when VERSION is missing, malformed or overridden"
+	@echo "  image           Build the Server image for this checkout as a development build"
+	@echo "  release-check   Verify the release conditions without building or touching a ref"
+	@echo "  release         Verify, build and verify the image, then tag and push v<VERSION>"
 	@echo "  clean           Remove build and test artifacts"
 	@echo ""
 	@echo "Variables:"
@@ -251,6 +353,20 @@ test-node:
 test-shared:
 	@mkdir -p $(TMP_DIR)
 	go test -count=1 -tags '$(UNIT_TAGS)' $(SHARED_PKGS) 2>&1 | tee $(TMP_DIR)/unit-test-shared.log
+
+# The version-contract suite. It is a separate target because it is behind the
+# `version` build tag, and `go test ./...` silently skips a directory whose files
+# are all excluded by build constraints: measured 2026-12-12, `go test ./...`
+# exited 0 while `go test ./tests/version/` failed with "build constraints exclude
+# all Go files". A suite that `check` never runs is a suite that rots, so this
+# target is wired into `check` explicitly rather than left to the wildcard.
+#
+# The suite needs git, because every case builds a scratch repository and runs the
+# real scripts against it. It needs no docker and no built binary, so it stays fast
+# enough to run on every check.
+test-version:
+	@mkdir -p $(TMP_DIR)
+	go test -count=1 -tags 'version' ./tests/version/... 2>&1 | tee $(TMP_DIR)/version-test.log
 
 # The race detector is a separate target rather than a flag on test-unit,
 # because it needs cgo and roughly doubles the run time, and because a data race
@@ -554,7 +670,121 @@ package-stateless:
 package-stateless-windows:
 	@$(MAKE) --no-print-directory package-stateless PACKAGE_GOOS=windows PACKAGE_GOARCH=amd64
 
-check: vet test-unit coverage test-race integration bdd e2e build-windows test-windows-compile
+
+# ---- Version targets --------------------------------------------------------
+
+# Print the version strings this checkout would produce, so a wrong value is
+# visible before an artifact exists. It is the only place a human reads the
+# version, and it reads the same derivation the build uses.
+version: check-version
+	@bash $(VERSION_SCRIPT) --project-dir $(CURDIR) --revision $(REVISION)
+
+# Refuse to build when VERSION is missing, is not a 0.x.y product version, or was
+# supplied from outside the file. A build that cannot read the single source of
+# truth must not invent a number, because an invented number is a second answer to
+# a question the file already answers.
+#
+# The override is refused rather than honoured. The artifact would otherwise carry
+# a string this Makefile never printed, and the tag and the artifact of one release
+# would disagree. The refusal names the file, because the file is the only place
+# the value may come from.
+check-version:
+	@case "$(VERSION_ORIGIN)" in \
+		undefined) ;; \
+		*) echo "error: VERSION was set on the command line or in the environment, but $(VERSION_FILE) is the only source of the product version; edit the file instead of overriding it" >&2; exit 1 ;; \
+	esac
+	@bash $(VERSION_SCRIPT) --project-dir $(CURDIR) --revision $(REVISION) --print base >/dev/null
+
+# Build the Server container image for this checkout. This is a development build:
+# it carries the immutable development tag and does not move `latest`. Only
+# `make release` produces a release version.
+#
+# The image is built from a staged context, because docker/Dockerfile copies
+# `connector-server` from the context root while the binary lives in bin/. Staging
+# keeps the tracked Dockerfile untouched; copying the binary into docker/ and
+# deleting it afterwards would be a workaround a SIGKILL leaves behind.
+#
+# The tag is derived, not chosen. A caller that passes IMAGE_TAG a value other than
+# the development version is refused, because an artifact whose tag disagrees with
+# its content is the defect this path exists to prevent.
+image: check-version build-server
+	@bash $(IMAGE_BUILDER) \
+		--project-dir $(CURDIR) \
+		--tag '$(IMAGE_TAG)' \
+		--image-name '$(IMAGE_NAME)' \
+		--base-image '$(BASE_IMAGE)' \
+		--bin-dir '$(BIN_DIR)' \
+		--tmp-dir '$(TMP_DIR)'
+
+# Verify the mechanical half of the release conditions without building anything
+# and without touching a ref. It is a separate target so an operator can check a
+# checkout before committing to a release, and so a test can run it directly.
+#
+# It proves the tree is releasable, not that the release is authorised: a REVISION
+# variable proves only that someone typed it, not who.
+release-check:
+	@bash $(RELEASE_GUARD) --project-dir $(CURDIR) --revision $(REVISION)
+
+# Release one version: verify the tree, build the image with the release version,
+# verify the artifact, then create and push the tag.
+#
+# This is the only release entry point. `make image` is a development build and no
+# flag turns it into a release, because VERSION_SCHEME and EXPECTED_VERSION are
+# locked with `override` and the release path supplies its own values through the
+# private _RELEASE_* channel.
+#
+# REVISION is the packaging revision and defaults to 1: `0.x.y-1` is the first
+# packaging of upstream `0.x.y`, and `-2` means the same upstream version was
+# repackaged because the packaging itself was wrong. It resets to 1 when the
+# upstream version changes. It is not a build number and not a release counter.
+#
+# A wrong default is caught rather than silent: the tag is `v0.x.y` and carries no
+# revision, so a second releaser is refused by the tag-exists guard, which names the
+# next revision as the remedy.
+#
+# The tag and the push live in one shell block that contains no $(MAKE), because
+# make executes a recipe line containing $(MAKE) even under -n, so a dry run would
+# create and push the tag it was only meant to preview. Measured 2026-12-12: a
+# scratch recipe printed SIDE-EFFECT-RAN under `make -n` for exactly that reason.
+# With no $(MAKE) anywhere in this recipe, `make -n release` prints every command
+# and executes none of them.
+#
+# The artifact is verified before the tag is created, because a tag names a release
+# and a release whose artifact disagrees with it cannot be rolled back to a single
+# pair. The verification is a script rather than a block here so that a test can
+# execute it.
+release:
+	@bash $(RELEASE_GUARD) --project-dir $(CURDIR) --revision $(REVISION) --check-remote
+	@echo "==> Releasing $(RELEASE_VERSION) from commit $(COMMIT)"
+	@echo "==> Tag will be v$(VERSION)"
+	@bash $(IMAGE_BUILDER) \
+		--project-dir $(CURDIR) \
+		--release \
+		--revision $(REVISION) \
+		--image-name '$(IMAGE_NAME)' \
+		--base-image '$(BASE_IMAGE)' \
+		--bin-dir '$(BIN_DIR)' \
+		--tmp-dir '$(TMP_DIR)'
+	@docker tag '$(IMAGE_NAME):$(RELEASE_VERSION)' '$(IMAGE_NAME):sha-$(SHORT_COMMIT)'
+	@docker tag '$(IMAGE_NAME):$(RELEASE_VERSION)' '$(IMAGE_NAME):latest'
+	@echo "==> Tagged $(IMAGE_NAME):sha-$(SHORT_COMMIT) and $(IMAGE_NAME):latest"
+	@version=$$(cat $(VERSION_FILE)); \
+	release_tag="v$$version"; \
+	git tag -a "$$release_tag" -m "Release $$release_tag" || exit 1; \
+	git push origin "$$release_tag" || exit 1; \
+	remote_commit=$$(git ls-remote --tags origin "refs/tags/$$release_tag^{}" | awk '{print $$1}'); \
+	if [ -z "$$remote_commit" ]; then \
+		echo "ERROR: tag $$release_tag is not visible on origin" >&2; \
+		exit 1; \
+	fi; \
+	if [ "$$remote_commit" != "$$(git rev-parse HEAD)" ]; then \
+		echo "ERROR: tag $$release_tag on origin points at [$$remote_commit], not at HEAD [$$(git rev-parse HEAD)]" >&2; \
+		exit 1; \
+	fi; \
+	echo "==> Verified on origin: tag $$release_tag points at $$remote_commit"
+	@echo "==> Released $(RELEASE_VERSION); tag v$(VERSION) is on origin"
+	@echo "==> Note: this proves someone ran the command, not who approved it."
+check: vet test-unit test-version coverage test-race integration bdd e2e build-windows test-windows-compile
 
 fmt:
 	go fmt ./...

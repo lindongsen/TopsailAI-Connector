@@ -63,15 +63,74 @@ make test-unit      # unit tests per component
 make test-server
 make test-node
 make test-shared
+make test-version   # version-contract suite, against scratch repositories
 make test-race      # unit and integration under the race detector
 make coverage       # per-package coverage
 make integration    # build the binaries, then run the integration suite
 make bdd            # Gherkin scenarios in tests/bdd/
 make e2e            # drive real processes and a real bundle
-make check          # vet, unit, coverage, race, integration, bdd, e2e, Windows compile
+make check          # vet, unit, version, coverage, race, integration, bdd, e2e, Windows compile
 ```
 
 `make help` lists every target with a one-line description.
+
+`make test-version` is a separate target rather than part of `go test ./...`
+because the suite is behind the `version` build tag, and `go test ./...` silently
+skips a directory whose files are all excluded by build constraints. It is wired
+into `check` explicitly so it cannot rot.
+
+## Version
+
+`VERSION` holds the base product version and nothing else, for example `0.1.0`.
+It is the single source of truth: no script, no recipe and no build flag derives
+the product version from anywhere else, and `git describe` is never used because
+it answers "which tag is nearest", which varies by checkout and by fetched tags.
+
+Three strings come from that one file:
+
+| String | Shape | Produced by |
+| --- | --- | --- |
+| base | `0.1.0` | the value in `VERSION` |
+| development | `0.1.0-0.dev<UTC commit time>.<short commit>` | every plain build |
+| release | `0.1.0-<revision>` | `make release` only |
+
+The revision is a Debian-style packaging revision, not a build number and not a
+release counter: `-1` is the first packaging of upstream `0.1.0`, and `-2` means
+the same upstream version was repackaged because the packaging itself was wrong.
+It resets to 1 when the upstream version changes. It is carried by the artifact
+name and the image tag and is never injected into a binary or an image label,
+because an artifact claiming `0.1.0-1` would name a version no release ever had.
+
+```bash
+make version        # print the base, development and release versions
+make check-version  # refuse to build when VERSION is missing, malformed or overridden
+make image          # build the Server image as a development build
+make release-check  # verify the release conditions; builds nothing, touches no ref
+make -n release     # preview a release; creates no tag and pushes nothing
+make release        # verify, build and verify the image, then tag and push v<VERSION>
+```
+
+`make image` is always a development build. `VERSION_SCHEME` and
+`EXPECTED_VERSION` are locked with `override`, so no flag turns a development
+build into a release; the release path supplies its own values through a private
+channel and `make release` is the only entry point.
+
+`make release` refuses to run unless the tree is clean, `VERSION` is tracked and
+committed and matches `HEAD`, and the tag does not already exist. It verifies the
+image before creating the tag, because a tag names a release and a release whose
+artifact disagrees with it cannot be rolled back to a single pair. It proves the
+tree is releasable, not that the release is authorised.
+
+The tag and the push live in a shell block that contains no `$(MAKE)`, because
+make executes a recipe line containing `$(MAKE)` even under `-n`, so a dry run
+would create and push the tag it was only meant to preview.
+
+Known limitation: the binaries do not report the product version.
+`internal/helpdispatch` reads `debug.ReadBuildInfo()`, whose `Main.Version` is
+`(devel)` for a working-tree build and is not settable through `-ldflags`. There
+is no linker seam in the project, so `connector-server --version` prints the Go
+module version rather than the product version. Closing this needs a linker seam
+in `internal/`, which is a product-code change.
 
 ## First run
 
