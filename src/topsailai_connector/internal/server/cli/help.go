@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"fmt"
-	"runtime/debug"
 	"strings"
+
+	"topsailai_connector/internal/helpdispatch"
 )
 
 // programPlaceholder is replaced with the program name in every help text.
@@ -558,30 +558,13 @@ EXAMPLE
 
 // versionText renders the build version.
 //
-// The value comes from the module build information rather than from a constant,
-// so it describes the binary that is running. A hand-maintained constant drifts
-// from the build the first time someone forgets to bump it, and a version that
-// is wrong is worse than no version at all.
+// It delegates to helpdispatch.Version rather than repeating the rendering, because
+// this package used to carry a byte-for-byte copy of that function. Two copies of one
+// format drift apart, and the drift is invisible until an operator compares two
+// binaries of the same build and finds they disagree. The copy also meant that a fix
+// applied to the shared implementation left this binary still reporting "devel".
 func versionText(program string) string {
-	version := "(unknown)"
-	if info, ok := debug.ReadBuildInfo(); ok {
-		if info.Main.Version != "" && info.Main.Version != "(devel)" {
-			version = info.Main.Version
-		} else {
-			version = "devel"
-		}
-		for _, setting := range info.Settings {
-			if setting.Key == "vcs.revision" && setting.Value != "" {
-				revision := setting.Value
-				if len(revision) > 12 {
-					revision = revision[:12]
-				}
-				version += " (" + revision + ")"
-				break
-			}
-		}
-	}
-	return fmt.Sprintf("%s %s\n", program, version)
+	return helpdispatch.Version(program)
 }
 
 // replaceProgram substitutes the program name into a help text.

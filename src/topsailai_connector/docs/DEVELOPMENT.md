@@ -125,12 +125,25 @@ The tag and the push live in a shell block that contains no `$(MAKE)`, because
 make executes a recipe line containing `$(MAKE)` even under `-n`, so a dry run
 would create and push the tag it was only meant to preview.
 
-Known limitation: the binaries do not report the product version.
-`internal/helpdispatch` reads `debug.ReadBuildInfo()`, whose `Main.Version` is
-`(devel)` for a working-tree build and is not settable through `-ldflags`. There
-is no linker seam in the project, so `connector-server --version` prints the Go
-module version rather than the product version. Closing this needs a linker seam
-in `internal/`, which is a product-code change.
+The binaries report the product version. `internal/helpdispatch` exposes the
+package-level variable `injectedVersion`, which the linker sets through
+`VERSION_LDFLAGS`; `Version` prefers that value and falls back to
+`debug.ReadBuildInfo()` when it is empty, so an unstamped `go build` still prints
+something rather than nothing. The injected value is the base product version
+from `VERSION`, never the development or release version, because the revision
+belongs to packaging and is never injected into a binary. The commit is appended
+from the `vcs.revision` build setting, which the toolchain records on its own, so
+the base version carries no commit and the suffix cannot be duplicated:
+
+```
+$ connector-cli --version
+connector-cli 0.1.0 (827b4697465e)
+```
+
+`awk 'NR==1{print $2}'` yields `0.1.0`, which is the machine-readable use the
+version contract documents. `tests/version` builds real binaries and asserts this
+against `VERSION`, so a build that loses the linker flag fails the suite instead
+of silently reporting `devel`.
 
 ## First run
 

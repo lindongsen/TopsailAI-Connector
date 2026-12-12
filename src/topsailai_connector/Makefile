@@ -202,6 +202,26 @@ DEV_VERSION := $(VERSION)-0.dev$(COMMIT_TIME).$(SHORT_COMMIT)
 REVISION ?= 1
 RELEASE_VERSION := $(VERSION)-$(REVISION)
 
+# The linker flag that stamps the product version into a binary.
+#
+# It carries the BASE version, not DEV_VERSION and not RELEASE_VERSION. The
+# development stamp and the packaging revision are artifact metadata: a binary
+# claiming 0.1.0-1 would name a version no release ever had, and one claiming
+# 0.1.0-0.dev<time>.<commit> would repeat the commit that the revision suffix
+# already prints. The image label carries the base version for the same reason, so
+# the binary and the image of one build agree.
+#
+# The value is injected rather than read at run time because the module build
+# information cannot carry it: debug.ReadBuildInfo reports Main.Version, which is
+# "(devel)" for a working-tree build and is a struct field the runtime fills in, so
+# -ldflags cannot reach it. internal/helpdispatch.injectedVersion is the seam.
+#
+# A plain `go build` passes no flag and the binary falls back to the build
+# information, so an unstamped binary still reports something truthful instead of an
+# empty string. That is why this is a variable a recipe passes rather than a
+# requirement baked into the source.
+VERSION_LDFLAGS := -X topsailai_connector/internal/helpdispatch.injectedVersion=$(VERSION)
+
 # The version scheme a development build must use. Locked with `override` on
 # purpose: `make image VERSION_SCHEME=semver-release` must not turn a development
 # build into a release. The release path is `make release` and nothing else, so the
@@ -316,17 +336,22 @@ help:
 
 build: build-server build-node build-cli
 
+# Every build path passes VERSION_LDFLAGS, so no binary of one build reports a
+# different version from its siblings. A path that forgot it would produce a binary
+# printing "devel" beside two printing 0.1.0, which is the defect this seam exists to
+# remove; tests/version/binary_version_test.go runs `make build` and compares all
+# three, so a forgotten flag fails the suite rather than shipping.
 build-server:
 	@mkdir -p $(BIN_DIR)
-	go build -o $(BIN_DIR)/connector-server $(SERVER_PKG)
+	go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
 
 build-node:
 	@mkdir -p $(BIN_DIR)
-	go build -o $(BIN_DIR)/connector-node $(NODE_PKG)
+	go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-node $(NODE_PKG)
 
 build-cli:
 	@mkdir -p $(BIN_DIR)
-	go build -o $(BIN_DIR)/connector-cli $(CLI_PKG)
+	go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-cli $(CLI_PKG)
 
 vet:
 	go vet ./...
@@ -524,9 +549,9 @@ measure-optin: build
 # on Windows. Without it nothing in this repository ever compiles for Windows.
 build-windows:
 	@mkdir -p $(TMP_DIR)/xbuild
-	GOOS=windows GOARCH=amd64 go build -o $(TMP_DIR)/xbuild/connector-node-amd64.exe $(NODE_PKG)
-	GOOS=windows GOARCH=arm64 go build -o $(TMP_DIR)/xbuild/connector-node-arm64.exe $(NODE_PKG)
-	GOOS=windows GOARCH=386 go build -o $(TMP_DIR)/xbuild/connector-node-386.exe $(NODE_PKG)
+	GOOS=windows GOARCH=amd64 go build -ldflags '$(VERSION_LDFLAGS)' -o $(TMP_DIR)/xbuild/connector-node-amd64.exe $(NODE_PKG)
+	GOOS=windows GOARCH=arm64 go build -ldflags '$(VERSION_LDFLAGS)' -o $(TMP_DIR)/xbuild/connector-node-arm64.exe $(NODE_PKG)
+	GOOS=windows GOARCH=386 go build -ldflags '$(VERSION_LDFLAGS)' -o $(TMP_DIR)/xbuild/connector-node-386.exe $(NODE_PKG)
 	@echo "built the Node for windows/amd64, windows/arm64 and windows/386"
 
 # Compiling the test binaries proves the test code is portable too. A test that
