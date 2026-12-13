@@ -1,6 +1,9 @@
 bin/
 .tmp/
 .task/
+# The Debian package output. `make deb` writes build/output/*.deb, and an
+# unignored artifact directory makes every build look like a source change.
+build/output/
 .coverage
 *.log
 *.db

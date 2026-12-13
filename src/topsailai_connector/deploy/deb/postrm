@@ -1,0 +1,57 @@
+#!/bin/sh
+# Author: DawsonLin
+# Purpose: Debian postrm for topsailai-connector-server.
+#
+# Two things happen here, and both are conditional on the argument dpkg passes.
+#
+# On `purge`, the unit's enablement bookkeeping is removed. `deb-systemd-helper
+# purge` deletes the symlinks and the state file that `enable` created, so a
+# purge leaves nothing behind. Without it, a later reinstall would find the unit
+# already "enabled" from a package that no longer exists, and `systemctl
+# is-enabled` would report a state that no installed package explains.
+#
+# On `purge`, the systemd manager configuration is reloaded so the removed unit
+# stops being listed. On `remove` it is reloaded too, because the unit file is
+# gone either way and systemd would otherwise keep serving a description of a
+# unit whose file no longer exists.
+#
+# The conffile is NOT deleted here. dpkg owns that decision: it removes a
+# conffile on `purge` and keeps it on `remove`, and it does so after postrm has
+# run. Deleting it here would make `remove` behave like `purge` and would destroy
+# an operator's tunnel token on an ordinary uninstall.
+#
+# Nothing is stopped here. prerm already stopped the service on `remove`, and a
+# second stop would be a no-op at best and a race at worst.
+
+# POSIX sh only. Debian runs a maintainer script with /bin/sh, which is dash on
+# Ubuntu, so bash-only syntax is a syntax error at install time. Measured
+# 2026-12-13: `sh -n` failed with `Syntax error: "(" unexpected` while `bash -n`
+# passed, because `function name()` and `set -o pipefail` are bash extensions.
+set -u
+
+UNIT="topsailai-connector-server.service"
+
+warn() {
+    echo "topsailai-connector-server: WARNING: $*" >&2
+}
+
+case "${1:-}" in
+    purge)
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper purge "${UNIT}" >/dev/null || warn "could not purge ${UNIT} bookkeeping"
+            deb-systemd-helper unmask "${UNIT}" >/dev/null 2>&1 || true
+        fi
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || warn "could not reload the systemd manager configuration"
+        fi
+        ;;
+    remove)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || warn "could not reload the systemd manager configuration"
+        fi
+        ;;
+    upgrade | failed-upgrade | abort-install | abort-upgrade | disappear) ;;
+    *) ;;
+esac
+
+exit 0

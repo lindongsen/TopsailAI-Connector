@@ -253,12 +253,29 @@ IMAGE_NAME ?= connector-server
 IMAGE_TAG ?= $(DEV_VERSION)
 BASE_IMAGE ?= alpine:latest
 
+# The Debian package coordinates. The package is the host deployment artifact:
+# the image is for a container runtime, the package is for a machine that runs
+# the Server under systemd. Both carry the same binary and the same version
+# string, so an operator can match a running container to an installed package
+# without a lookup table.
+#
+# DEB_OUTPUT_DIR and DEB_BUILD_DIR are overridable so a release build can write
+# the artifact outside the source tree, for example into a mounted volume or a CI
+# artifact directory. Both default under the project folder, which is git-ignored.
+#
+# The staging tree is kept separate from the output directory on purpose: a
+# staging tree inside the output directory would be swept by `deb-clean` and
+# would also be picked up by a `dpkg -i *.deb` glob if it ever held a package.
+DEB_OUTPUT_DIR ?= $(CURDIR)/build/output
+DEB_BUILD_DIR ?= $(CURDIR)/.tmp/deb
+DEB_BUILDER := $(CURDIR)/scripts/make-deb.sh
+
 # The unit suite is what `go test ./...` runs. Integration and BDD suites are
 # behind build tags so a plain unit run stays fast and needs no built binary.
 UNIT_TAGS :=
 INTEGRATION_TAGS := integration
 BDD_TAGS := bdd
-.PHONY: help build build-server build-node build-cli vet test test-unit test-server test-node test-shared test-version test-race coverage coverage-html integration bdd e2e measure measure-optin check fmt clean build-windows test-windows-compile package package-windows version check-version image release release-check
+.PHONY: help build build-server build-node build-cli vet test test-unit test-server test-node test-shared test-version test-race coverage coverage-html integration bdd e2e measure measure-optin check fmt clean build-windows test-windows-compile package package-windows version check-version image deb deb-inspect deb-clean release release-check
 
 help:
 	@echo "Targets:"
@@ -290,8 +307,11 @@ help:
 	@echo "  version         Print the base, development and release versions of this checkout"
 	@echo "  check-version   Refuse to build when VERSION is missing, malformed or overridden"
 	@echo "  image           Build the Server image for this checkout as a development build"
+	@echo "  deb             Build the Server Debian package into $(DEB_OUTPUT_DIR)"
+	@echo "  deb-inspect     Report the package's control fields, conffiles and file list"
+	@echo "  deb-clean       Remove the package output and staging trees"
 	@echo "  release-check   Verify the release conditions without building or touching a ref"
-	@echo "  release         Verify, build and verify the image, then tag and push v<VERSION>"
+	@echo "  release         Verify, build and verify the image and package, then tag and push v<VERSION>"
 	@echo "  clean           Remove build and test artifacts"
 	@echo ""
 	@echo "Variables:"
@@ -741,6 +761,68 @@ image: check-version build-server
 		--bin-dir '$(BIN_DIR)' \
 		--tmp-dir '$(TMP_DIR)'
 
+# Build the Server Debian package for this checkout. This is a development build:
+# it carries the timestamped development version and does not take a release
+# version. Only `make release` produces a release package.
+#
+# The package is the host deployment artifact, and the image is the container one.
+# They are separate targets rather than one because a host that runs the Server
+# under systemd needs no container runtime, and a container host needs no dpkg.
+# Both carry the same binary and the same version string, so the two artifacts of
+# one build agree about what they are.
+#
+# The binary is built statically here rather than by depending on build-server,
+# because build-server produces the dynamically linked binary the image uses and
+# a package that installed it would need a libc the target may not have. Measured
+# 2026-12-13: the default build links libresolv, libpthread and libc; the static
+# build reports `not a dynamic executable`. The static build is written to the
+# same bin/ path so the packager has one place to look, and `make image` rebuilds
+# the dynamic one when it needs it.
+#
+# The version is derived by the packager from VERSION and the commit, and the
+# produced package is the authority: `make deb` prints the version read back from
+# the package it just built.
+deb: check-version
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
+	@bash $(DEB_BUILDER) \
+		--project-dir $(CURDIR) \
+		--output-dir '$(DEB_OUTPUT_DIR)' \
+		--build-dir '$(DEB_BUILD_DIR)' \
+		--revision $(REVISION) \
+		--bin-dir '$(BIN_DIR)'
+	@ls -lh $(DEB_OUTPUT_DIR)/*.deb
+
+# Report what the package contains and how it is declared, which is the check that
+# matters before handing a package to a host. conffiles is a separate control file
+# rather than a control field, so it is read from the control archive; dpkg-deb -f
+# cannot report it.
+deb-inspect:
+	@for package in $(DEB_OUTPUT_DIR)/*.deb; do \
+		[ -f "$${package}" ] || continue; \
+		echo "=== $${package} ==="; \
+		dpkg-deb -f "$${package}" Package Version Architecture Depends Recommends; \
+		echo "--- conffiles ---"; \
+		dpkg-deb --ctrl-tarfile "$${package}" | tar -xO ./conffiles 2>/dev/null \
+			|| echo "(none)"; \
+		echo "--- contents ---"; \
+		dpkg-deb -c "$${package}" | awk '{print $$1, $$6, $$7, $$8}'; \
+		echo ""; \
+	done
+
+# Remove the staging tree and the built packages. Keeping the packages would leave
+# a stale version behind for the next `dpkg -i *.deb`.
+#
+# Both paths are guarded against an empty value: an empty override would turn the
+# removal into a path relative to the filesystem root, which is never what the
+# caller meant.
+deb-clean:
+	@[ -n "$(DEB_OUTPUT_DIR)" ] || { echo "DEB_OUTPUT_DIR is empty; refusing to clean" >&2; exit 1; }
+	@[ -n "$(DEB_BUILD_DIR)" ] || { echo "DEB_BUILD_DIR is empty; refusing to clean" >&2; exit 1; }
+	rm -rf $(DEB_BUILD_DIR)
+	rm -f $(DEB_OUTPUT_DIR)/topsailai-connector-server_*.deb
+	@echo "removed $(DEB_BUILD_DIR) and $(DEB_OUTPUT_DIR)/*.deb"
+
 # Verify the mechanical half of the release conditions without building anything
 # and without touching a ref. It is a separate target so an operator can check a
 # checkout before committing to a release, and so a test can run it directly.
@@ -790,6 +872,16 @@ release:
 		--base-image '$(BASE_IMAGE)' \
 		--bin-dir '$(BIN_DIR)' \
 		--tmp-dir '$(TMP_DIR)'
+	@echo "==> Building the release package $(RELEASE_VERSION)"
+	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
+	@bash $(DEB_BUILDER) \
+		--project-dir $(CURDIR) \
+		--output-dir '$(DEB_OUTPUT_DIR)' \
+		--build-dir '$(DEB_BUILD_DIR)' \
+		--release \
+		--revision $(REVISION) \
+		--bin-dir '$(BIN_DIR)'
+	@echo "==> Package built and its version read back"
 	@docker tag '$(IMAGE_NAME):$(RELEASE_VERSION)' '$(IMAGE_NAME):sha-$(SHORT_COMMIT)'
 	@docker tag '$(IMAGE_NAME):$(RELEASE_VERSION)' '$(IMAGE_NAME):latest'
 	@echo "==> Tagged $(IMAGE_NAME):sha-$(SHORT_COMMIT) and $(IMAGE_NAME):latest"
@@ -814,6 +906,17 @@ check: vet test-unit test-version coverage test-race integration bdd e2e build-w
 fmt:
 	go fmt ./...
 
+# Remove build and test artifacts, including the Debian package output.
+#
+# The package output is removed here for the same reason the binary is: a stale
+# artifact beside a fresh one is how a "newest file in the directory" lookup reads
+# the wrong build, and how a `dpkg -i *.deb` glob installs a version nobody meant
+# to ship. Measured 2026-12-13: before this line existed, `build/output` was not
+# even git-ignored, so a build also showed up as a source change.
+#
+# The staging tree is removed too. It is regenerated on every build and never
+# reused, so keeping it only grows the disk.
 clean:
-	@echo "removing $(BIN_DIR) and $(TMP_DIR)"
+	@echo "removing $(BIN_DIR), $(TMP_DIR) and $(DEB_OUTPUT_DIR)"
 	rm -rf $(BIN_DIR) $(TMP_DIR)
+	rm -rf $(DEB_OUTPUT_DIR)

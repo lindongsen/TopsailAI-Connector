@@ -1,0 +1,111 @@
+# Author: DawsonLin
+# Purpose: systemd unit for the Connector Server installed from the Debian package.
+#
+# This file is installed verbatim as
+#   /lib/systemd/system/topsailai-connector-server.service
+# by scripts/make-deb.sh. It carries no @PLACEHOLDER@ token and no host-specific
+# path, because every path it names is a product install path that is identical
+# on every host: /topsailai/bin is where the package puts the binary and
+# /etc/topsailai is where it puts the configuration. The Scheduler renders its
+# unit from a template because its task root, state directory and work repository
+# differ per host; the Connector Server has no per-host value, so a template plus
+# a render script would be a second mechanism with nothing to substitute.
+#
+# ExecStart names `run` explicitly. `run` is the default subcommand, so the
+# argument is redundant today, but a unit that relied on the default would start
+# the wrong thing the day a second default appeared. The subcommand is the
+# contract; the default is a convenience.
+#
+# The configuration arrives through EnvironmentFile=, which is correct here and
+# is NOT correct for every service in this product family. systemd's
+# EnvironmentFile parser reads plain KEY=VALUE lines and has no shell rules, so a
+# multi-line single-quoted value would be truncated. Every Connector Server
+# setting is a single scalar (an address, a path, a token, a number), so the
+# parser reads all of them exactly as the binary would. The Agent Cluster unit
+# cannot use EnvironmentFile= for the same reason in reverse: its node.conf
+# carries a multi-line JSON value.
+#
+# The unit does not start successfully until the operator provisions the two
+# secrets. That is deliberate and it is the documented behaviour of the binary:
+# CONNECTOR_SERVER_TUNNEL_TOKEN and CONNECTOR_SERVER_CLIENT_CREDENTIALS_FILE are
+# required, and a Server that started without them would authenticate callers it
+# should refuse. The failure is loud — `systemctl status` shows the startup error
+# naming the missing variable — rather than a service that runs and denies
+# everything.
+
+[Unit]
+Description=TopsailAI Connector Server
+Documentation=file:///topsailai/skills/connector-server-operations/SKILL.md
+# The Server binds a listener and accepts Node channels, so it must not start
+# before addresses exist. `network-online.target` rather than `network.target`
+# because the latter is reached before an address is assigned, and a Server that
+# binds too early fails and then waits for the restart timer.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/topsailai/bin/connector-server run
+
+# The configuration file is a dpkg conffile, so an operator edit survives an
+# upgrade and dpkg leaves the shipped default beside it as a .dpkg-dist file.
+# It is mode 0640 root:root because the operator adds the tunnel token to it.
+EnvironmentFile=/etc/topsailai/connector-server.env
+
+# The Server runs as root by decision, not by omission. It binds one port above
+# 1024 and reads two files, so it needs no privilege; the container image runs it
+# as 65534 for that reason. On a host the package keeps root because a dedicated
+# account would introduce a /var/lib owner, ReadWritePaths entries and a
+# credential-file permission audit, and none of that is part of this package.
+# A deployment that wants an unprivileged Server can add User= and Group= here
+# and chown the two secret files; nothing in the binary requires root.
+User=root
+Group=root
+
+# A crash is restarted and an operator stop is not. `on-failure` is that
+# distinction: `always` would resurrect a service the operator deliberately
+# stopped, and `no` would leave a crashed Server down until someone noticed.
+Restart=on-failure
+RestartSec=5
+
+# The Server drains its listener and closes every live channel on SIGTERM, with
+# an internal shutdownTimeout of 10s. Thirty seconds leaves room for that drain
+# plus the process teardown, so systemd does not SIGKILL mid-shutdown and cut a
+# Node that is mid-request.
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# The Server spawns no child process, so the default KillMode=control-group is
+# correct here. The Agent Cluster unit needs KillMode=process because its
+# Endpoint launches Agents that must survive a restart; the Connector Server has
+# no such child, and relaxing the mode would only weaken the cleanup.
+
+# Hardening that is safe because the Server writes no file. Measured 2026-12-13:
+# the only os.CreateTemp/os.WriteFile/os.MkdirAll/os.OpenFile call in
+# internal/server and cmd/connector-server is internal/server/cli/output.go:152,
+# which is the CLI subcommand writing a caller's `-o` destination on the client
+# side, not the Server. The Server therefore needs no writable path, and the
+# container image already runs it with a read-only root filesystem for the same
+# reason.
+#
+# ProtectSystem=strict makes the whole filesystem read-only except /dev, /proc
+# and /sys. Reads still work, so the credentials file and the TLS key are
+# readable. ProtectHome=read-only rather than `true`, because an operator may
+# keep a secret under /root and `true` would make that path invisible instead of
+# merely read-only.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+# stdout and stderr go to the journal, which owns capture and rotation. The
+# Server writes no log file of its own, so there is no second rotation scheme to
+# configure and no file for logrotate to miss.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,109 @@
+#!/bin/sh
+# Author: DawsonLin
+# Purpose: Debian postinst for topsailai-connector-server.
+#
+# The work is: reload systemd so the new unit file is known, enable the unit so
+# it starts at boot, and start it. Three guards decide whether any of that
+# happens, and each exists because the same package installs onto three
+# different kinds of machine.
+#
+#   Guard 1 — is systemd the init system? `/run/systemd/system` exists only while
+#   systemd is running, so it distinguishes "systemd is the init system" from
+#   "the systemctl binary happens to be installed". A container image can carry
+#   this package while PID 1 is not systemd; calling systemctl there fails with a
+#   message about the bus that reads like a broken deployment rather than an
+#   absent init system.
+#
+#   Guard 2 — does the policy layer allow service actions? A build system or an
+#   image builder sets policy-rc.d to refuse them, and honouring it is what keeps
+#   a package build from starting a daemon inside the build environment.
+#   `deb-systemd-invoke` consults that policy, so the start goes through it
+#   rather than through systemctl directly.
+#
+#   Guard 3 — is the configuration complete? The Server refuses to start without
+#   its tunnel token and its credential file, and the shipped conffile leaves
+#   both empty on purpose. Starting it here would produce a failed unit on every
+#   fresh install, which trains an operator to ignore a red service. The check
+#   reads the conffile and skips the start with an explanation instead, so the
+#   first `systemctl status` shows a clean "not started yet" rather than a
+#   failure the operator has to diagnose.
+#
+# The service is deliberately not restarted when it is already running. An
+# upgrade replaces the binary on disk and the running process keeps its old inode
+# until it is restarted; restarting here would be a service interruption during a
+# package upgrade, which is the operator's decision rather than the package's.
+# The unit's own `systemctl status` shows the executable the process is running,
+# so a pending restart is visible.
+
+# POSIX sh only. Debian runs a maintainer script with /bin/sh, which is dash on
+# Ubuntu, so bash-only syntax is a syntax error at install time rather than a
+# style preference. Measured 2026-12-13: `sh -n` on this file failed with
+# `Syntax error: "(" unexpected` while `bash -n` passed, because `function name()`
+# and `set -o pipefail` are bash extensions. Both are avoided here: the functions
+# use the POSIX `name()` form and the option list is `-u` alone.
+set -u
+
+UNIT="topsailai-connector-server.service"
+CONFIG="/etc/topsailai/connector-server.env"
+
+warn() {
+    echo "topsailai-connector-server: WARNING: $*" >&2
+}
+
+note() {
+    echo "topsailai-connector-server: $*"
+}
+
+case "${1:-configure}" in
+    configure) ;;
+    abort-upgrade | abort-remove | abort-deconfigure) exit 0 ;;
+    *) exit 0 ;;
+esac
+
+# Guard 1. Without systemd there is no unit to reload, enable or start, and the
+# package is still correctly installed: the binary and the conffile are on disk.
+if [ ! -d /run/systemd/system ]; then
+    note "systemd is not the init system here; the unit was installed but not enabled or started"
+    exit 0
+fi
+
+# Reload first, and unconditionally. `daemon-reload` is not a service action, so
+# policy-rc.d does not gate it, and without it systemd keeps the unit file it
+# read at the previous reload: `enable` would then act on a stale description and
+# `start` would run the previous ExecStart. A reload is cheap and idempotent.
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || warn "could not reload the systemd manager configuration"
+fi
+
+# Enabling is safe on any systemd machine: it only records that the unit should
+# start at boot. The helper is used rather than `systemctl enable` because it
+# maintains the same symlink bookkeeping dpkg expects on removal, so a purge
+# leaves nothing behind.
+if command -v deb-systemd-helper >/dev/null 2>&1; then
+    deb-systemd-helper enable "${UNIT}" >/dev/null || warn "could not enable ${UNIT}"
+fi
+
+# Guard 3. Both required values must be non-empty before a start is attempted.
+# The check is a plain grep for a non-empty assignment, not a parse of the file:
+# the file is a conffile an operator may have rewritten, and a stricter parser
+# here would refuse a configuration the binary itself accepts.
+if ! grep -Eq '^[[:space:]]*CONNECTOR_SERVER_TUNNEL_TOKEN=[^[:space:]]' "${CONFIG}" 2>/dev/null; then
+    note "CONNECTOR_SERVER_TUNNEL_TOKEN is empty in ${CONFIG}; the unit was enabled but not started"
+    note "set the tunnel token and the client credential file, then run: systemctl start ${UNIT}"
+    exit 0
+fi
+if ! grep -Eq '^[[:space:]]*CONNECTOR_SERVER_CLIENT_CREDENTIALS_FILE=[^[:space:]]' "${CONFIG}" 2>/dev/null; then
+    note "CONNECTOR_SERVER_CLIENT_CREDENTIALS_FILE is empty in ${CONFIG}; the unit was enabled but not started"
+    note "set the credential file path, then run: systemctl start ${UNIT}"
+    exit 0
+fi
+
+# Guard 2. `deb-systemd-invoke start` consults policy-rc.d and is a no-op when
+# the unit is masked, so it is the correct entry point for a maintainer script.
+if command -v deb-systemd-invoke >/dev/null 2>&1; then
+    deb-systemd-invoke start "${UNIT}" >/dev/null || warn "could not start ${UNIT}"
+else
+    systemctl start "${UNIT}" >/dev/null 2>&1 || warn "could not start ${UNIT}"
+fi
+
+exit 0
