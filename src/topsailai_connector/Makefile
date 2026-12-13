@@ -800,6 +800,8 @@ image: check-version build-server
 # produced package is the authority: `make deb` prints the version read back from
 # the package it just built.
 deb: check-version
+	@echo "==> Clearing the packaging output so no stale package survives"
+	@$(DEB_CLEAN_COMMANDS)
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
 	@bash $(DEB_BUILDER) \
@@ -833,12 +835,25 @@ deb-inspect:
 # Both paths are guarded against an empty value: an empty override would turn the
 # removal into a path relative to the filesystem root, which is never what the
 # caller meant.
+#
+# The commands live in a variable because `release` must clear the same two paths
+# before it builds, and the release recipe may not contain `$(MAKE)`: make executes
+# a recipe line containing it even under -n, so a dry run would delete the output it
+# was only meant to preview. One variable is one implementation, so the two targets
+# cannot drift into clearing different things.
+#
+# The guard runs first and the removal second, in one shell block, so a failed guard
+# stops the removal rather than reporting it afterwards.
+define DEB_CLEAN_COMMANDS
+[ -n "$(DEB_OUTPUT_DIR)" ] || { echo "DEB_OUTPUT_DIR is empty; refusing to clean" >&2; exit 1; }; \
+[ -n "$(DEB_BUILD_DIR)" ] || { echo "DEB_BUILD_DIR is empty; refusing to clean" >&2; exit 1; }; \
+rm -rf "$(DEB_BUILD_DIR)"; \
+rm -f "$(DEB_OUTPUT_DIR)"/topsailai-connector-server_*.deb; \
+echo "removed $(DEB_BUILD_DIR) and $(DEB_OUTPUT_DIR)/*.deb"
+endef
+
 deb-clean:
-	@[ -n "$(DEB_OUTPUT_DIR)" ] || { echo "DEB_OUTPUT_DIR is empty; refusing to clean" >&2; exit 1; }
-	@[ -n "$(DEB_BUILD_DIR)" ] || { echo "DEB_BUILD_DIR is empty; refusing to clean" >&2; exit 1; }
-	rm -rf $(DEB_BUILD_DIR)
-	rm -f $(DEB_OUTPUT_DIR)/topsailai-connector-server_*.deb
-	@echo "removed $(DEB_BUILD_DIR) and $(DEB_OUTPUT_DIR)/*.deb"
+	@$(DEB_CLEAN_COMMANDS)
 
 # Verify the mechanical half of the release conditions without building anything
 # and without touching a ref. It is a separate target so an operator can check a
@@ -879,6 +894,8 @@ release-check:
 # execute it.
 release:
 	@bash $(RELEASE_GUARD) --project-dir $(CURDIR) --revision $(REVISION) --check-remote
+	@echo "==> Clearing the packaging output so no stale package survives"
+	@$(DEB_CLEAN_COMMANDS)
 	@echo "==> Releasing $(RELEASE_VERSION) from commit $(COMMIT)"
 	@echo "==> Tag will be v$(VERSION)"
 	@bash $(IMAGE_BUILDER) \
