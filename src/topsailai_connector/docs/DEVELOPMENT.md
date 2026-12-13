@@ -147,25 +147,44 @@ The tag and the push live in a shell block that contains no `$(MAKE)`, because
 make executes a recipe line containing `$(MAKE)` even under `-n`, so a dry run
 would create and push the tag it was only meant to preview.
 
-The binaries report the product version. `internal/helpdispatch` exposes the
-package-level variable `injectedVersion`, which the linker sets through
-`VERSION_LDFLAGS`; `Version` prefers that value and falls back to
-`debug.ReadBuildInfo()` when it is empty, so an unstamped `go build` still prints
-something rather than nothing. The injected value is the base product version
-from `VERSION`, never the development or release version, because the revision
-belongs to packaging and is never injected into a binary. The commit is appended
-from the `vcs.revision` build setting, which the toolchain records on its own, so
-the base version carries no commit and the suffix cannot be duplicated:
+The binaries report the product version. `internal/helpdispatch` exposes two
+package-level variables, `injectedVersion` and `injectedBuildDate`, which the
+linker sets through `VERSION_LDFLAGS`; `Version` and `VersionJSON` prefer those
+values and fall back to `debug.ReadBuildInfo()` when they are empty, so an
+unstamped `go build` still prints something rather than nothing. The injected
+version is the base product version from `VERSION`, never the development or
+release version, because the revision belongs to packaging and is never injected
+into a binary. The commit and the tree state come from the `vcs.revision` and
+`vcs.modified` build settings, which the toolchain records on its own.
 
-```
+`--version` and `-v` print the human-readable block, and `--version --json`
+prints one JSON object on one line. The JSON form replaces the block rather than
+following it, so a caller that asked for JSON receives one parseable object:
+
+```text
 $ connector-cli --version
-connector-cli 0.1.0 (827b4697465e)
+connector-cli 0.1.0
+  commit:    878c698a83db36a3038f1e66bf4602079b7cf1ca63302a7178921155e1c8b545
+  treeState: dirty
+  buildDate: 2026-12-13T17:39:12Z
+  toolchain: go1.25.14 linux/amd64
+  compiler:  gc
+
+$ connector-cli --version --json
+{"component":"connector-cli","version":"0.1.0","commit":"878c698a83db36a3038f1e66bf4602079b7cf1ca63302a7178921155e1c8b545","treeState":"dirty","buildDate":"2026-12-13T17:39:12Z","toolchain":"go1.25.14","compiler":"gc","os":"linux","arch":"amd64"}
 ```
 
 `awk 'NR==1{print $2}'` yields `0.1.0`, which is the machine-readable use the
-version contract documents. `tests/version` builds real binaries and asserts this
-against `VERSION`, so a build that loses the linker flag fails the suite instead
-of silently reporting `devel`.
+version contract documents, and `jq -r .version` reads the same value from the
+JSON form. A dirty tree is reported as a `treeState` field rather than as a
+`<hash>-dirty` suffix, so `commit` stays a pure hash that `git cat-file -t`
+accepts. `toolchain` never repeats the platform in JSON, because `os` and `arch`
+are separate keys.
+
+`tests/version` builds real binaries and asserts both forms against `VERSION`, so
+a build that loses the linker flag fails the suite instead of silently reporting
+`devel`. `packaging/build-package.sh` stamps the same two values, because the
+packaged node is the binary an operator actually runs.
 
 ## First run
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -67,16 +68,127 @@ func TestHandleInformationalPrintsHelpForTheShortForm(t *testing.T) {
 // version line rather than the help text, because a caller asking which build is
 // running should not have to search a page of prose for the answer.
 func TestHandleInformationalPrintsVersion(t *testing.T) {
+	for _, spelling := range []string{"--version", "-v"} {
+		var stdout, stderr bytes.Buffer
+		handled, status := handleInformational("connector-cli", []string{spelling}, &stdout, &stderr)
+		if !handled || status != 0 {
+			t.Fatalf("%s: handled = %v, status = %d, want true and 0", spelling, handled, status)
+		}
+		if !strings.Contains(stdout.String(), "connector-cli") {
+			t.Fatalf("%s: version does not name the program: %q", spelling, stdout.String())
+		}
+		if strings.Contains(stdout.String(), "OPERATIONS") {
+			t.Fatalf("%s printed the help text: %q", spelling, stdout.String())
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("%s wrote to stderr: %q", spelling, stderr.String())
+		}
+	}
+}
+
+// TestHandleInformationalPrintsVersionJSON checks that --json replaces the human block.
+//
+// The contract makes the JSON object the stable interface for scripts and says it
+// replaces the human-readable output rather than appending to it. A block followed by an
+// object is neither, and a consumer that parsed the whole stream would fail on it.
+func TestHandleInformationalPrintsVersionJSON(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	handled, status := handleInformational("connector-cli", []string{"--version"}, &stdout, &stderr)
+	handled, status := handleInformational("connector-cli", []string{"--version", "--json"}, &stdout, &stderr)
+	if !handled || status != 0 {
+		t.Fatalf("handled = %v, status = %d, want true and 0", handled, status)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("--version --json wrote to stderr: %q", stderr.String())
+	}
+
+	printed := stdout.String()
+	if strings.Count(printed, "\n") != 1 || !strings.HasSuffix(printed, "\n") {
+		t.Fatalf("--version --json = %q, want exactly one line", printed)
+	}
+	if strings.Contains(printed, "commit:") {
+		t.Fatalf("--version --json printed the human block as well: %q", printed)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(printed), &payload); err != nil {
+		t.Fatalf("--version --json is not one JSON object: %v: %q", err, printed)
+	}
+	for _, key := range []string{"component", "version", "commit", "treeState", "buildDate", "toolchain", "compiler", "os", "arch"} {
+		if _, present := payload[key]; !present {
+			t.Errorf("--version --json has no %q key: %q", key, printed)
+		}
+	}
+	if payload["component"] != "connector-cli" {
+		t.Errorf("component = %v, want connector-cli", payload["component"])
+	}
+}
+
+// TestHandleInformationalAnswersVersionAfterAPositionalArgument checks the contract's
+// rule 2.
+//
+// Go's flag package stops parsing at the first positional argument, so a version request
+// read from a parsed flag set never sees `file.read --version`. The caller then receives
+// an operation error instead of the version, which is the one answer a version query must
+// always be able to give.
+func TestHandleInformationalAnswersVersionAfterAPositionalArgument(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	handled, status := handleInformational("connector-cli", []string{"file.read", "--version"}, &stdout, &stderr)
 	if !handled || status != 0 {
 		t.Fatalf("handled = %v, status = %d, want true and 0", handled, status)
 	}
 	if !strings.Contains(stdout.String(), "connector-cli") {
-		t.Fatalf("version does not name the program: %q", stdout.String())
+		t.Fatalf("version after a positional argument = %q, want the version", stdout.String())
 	}
-	if strings.Contains(stdout.String(), "OPERATIONS") {
-		t.Fatalf("--version printed the help text: %q", stdout.String())
+}
+
+// TestHandleInformationalTreatsAVersionFlagAsAnOptionValue checks the contract's rule 3.
+//
+// `--path -v` names a file called -v. Answering it with the version would hide the
+// caller's mistake and print an answer to a question nobody asked.
+func TestHandleInformationalTreatsAVersionFlagAsAnOptionValue(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	handled, _ := handleInformational("connector-cli", []string{"--path", "-v", "file.read"}, &stdout, &stderr)
+	if handled {
+		t.Fatalf("--path -v was answered as a version request: %q", stdout.String())
+	}
+}
+
+// TestHandleInformationalTreatsAVersionFlagAsASingleCharacterOptionValue checks rule 3
+// for the short spelling.
+//
+// The flag package accepts `-o` and `--o` alike, so a value-consuming set that named only
+// the long spelling left `-o -v` unrecognised and the scan answered the version. Measured
+// 2026-12-13: `file.read --path /etc/hostname -o -v` printed the version block instead of
+// writing the result to a file named -v.
+func TestHandleInformationalTreatsAVersionFlagAsASingleCharacterOptionValue(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	handled, _ := handleInformational("connector-cli", []string{"file.read", "--path", "/etc/hostname", "-o", "-v"}, &stdout, &stderr)
+	if handled {
+		t.Fatalf("-o -v was answered as a version request: %q", stdout.String())
+	}
+}
+
+// TestValueFlagNamesCoversBothSpellingsOfAOneCharacterFlag checks the derivation.
+//
+// The set is derived from the registration so a new option is covered without a second
+// list. A one-character option is reachable under both spellings, so both must be named;
+// a boolean is never value-consuming, so neither spelling of one may appear.
+func TestValueFlagNamesCoversBothSpellingsOfAOneCharacterFlag(t *testing.T) {
+	names := valueFlagNames(newCLIFlags().set)
+
+	present := make(map[string]bool, len(names))
+	for _, name := range names {
+		present[name] = true
+	}
+	for _, want := range []string{"--path", "--o", "-o"} {
+		if !present[want] {
+			t.Errorf("valueFlagNames has no %q: %v", want, names)
+		}
+	}
+	for _, unwanted := range []string{"--json", "--force", "--version", "--v", "-v"} {
+		if present[unwanted] {
+			t.Errorf("valueFlagNames names the boolean %q as value-consuming: %v", unwanted, names)
+		}
 	}
 }
 
@@ -233,7 +345,7 @@ func TestNewCLIFlagsRegistersEveryFlag(t *testing.T) {
 	wanted := []string{
 		"server", "node-id", "client-credential", "node-credential",
 		"scope", "path", "offset", "length", "request-id",
-		"o", "output", "force", "json", "h", "help", "version",
+		"o", "output", "force", "json", "h", "help", "v", "version",
 	}
 	for _, name := range wanted {
 		if registered.set.Lookup(name) == nil {

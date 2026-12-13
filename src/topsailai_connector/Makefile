@@ -220,7 +220,22 @@ RELEASE_VERSION := $(VERSION)-$(REVISION)
 # information, so an unstamped binary still reports something truthful instead of an
 # empty string. That is why this is a variable a recipe passes rather than a
 # requirement baked into the source.
+#
+# BUILD_DATE is the moment the bytes were produced, in RFC3339 UTC with the Z offset,
+# which is the shape the version contract names. It is injected rather than read from
+# the toolchain because the toolchain records vcs.time, the commit's own time: two
+# builds of one commit are different bytes, so the commit time cannot answer "which
+# bytes am I running".
+#
+# SOURCE_DATE_EPOCH is honoured when it is set, because a reproducible build must be
+# able to pin the stamp; otherwise the current time is used. The value is computed
+# once per make invocation so every binary of one build reports the same instant.
+BUILD_DATE := $(shell if [ -n "$$SOURCE_DATE_EPOCH" ]; then \
+	date -u -d "@$$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ; \
+	else date -u +%Y-%m-%dT%H:%M:%SZ; fi)
+
 VERSION_LDFLAGS := -X topsailai_connector/internal/helpdispatch.injectedVersion=$(VERSION)
+VERSION_LDFLAGS += -X topsailai_connector/internal/helpdispatch.injectedBuildDate=$(BUILD_DATE)
 
 # The version scheme a development build must use. Locked with `override` on
 # purpose: `make image VERSION_SCHEME=semver-release` must not turn a development
@@ -625,6 +640,8 @@ package: build-node
 	PACKAGE_EMBED_STATELESS='$(PACKAGE_EMBED_STATELESS)' \
 	PACKAGE_PERMISSIONS='$(PACKAGE_PERMISSIONS)' \
 	PACKAGE_NODE_KEY_ID='$(PACKAGE_NODE_KEY_ID)' \
+	PACKAGE_VERSION='$(VERSION)' \
+	PACKAGE_BUILD_DATE='$(BUILD_DATE)' \
 	BIN_DIR='$(BIN_DIR)' \
 	ENV_DIR='$(ENV_DIR)' \
 	TMP_DIR='$(TMP_DIR)' \

@@ -1,5 +1,5 @@
 // Package helpdispatch answers the informational forms of a command line:
-// `--help`, `-h`, `--version` and the `help` subcommand.
+// `--help`, `-h`, `--version`, `-v` and the `help` subcommand.
 //
 // It exists because connector-node and connector-server need the same rule, and two
 // copies of one rule drift apart. The package is IO-free: it returns the text and the
@@ -13,8 +13,12 @@ import "strings"
 type Catalog struct {
 	// Main is the text printed for a bare help request.
 	Main string
-	// Version is the text printed for --version.
+	// Version is the human-readable version block printed for --version and -v.
 	Version string
+	// VersionJSON is the one-line JSON object printed for --version --json. It is a
+	// separate field rather than a flag on Version because the two are different
+	// contracts: the human block may gain lines, while the JSON keys are stable.
+	VersionJSON string
 	// Pages maps a subcommand path to its text. A path is the words a caller types,
 	// joined by a single space, so "credential add" is one key.
 	Pages map[string]string
@@ -52,9 +56,16 @@ type Result struct {
 // named something that does not exist, and a caller that received 0 would believe the
 // name was valid.
 func Resolve(program string, arguments []string, catalog Catalog) Result {
-	if flag, found := informationalFlag(arguments, catalog.ValueFlags); found {
-		switch flag {
+	request := ScanInformational(arguments, catalog.ValueFlags)
+	if request.Flag != "" {
+		switch request.Flag {
 		case "version":
+			// --json replaces the human-readable block rather than appending to it. A
+			// caller that asked for JSON wants one parseable object, and a block
+			// followed by an object is neither.
+			if request.JSON {
+				return Result{Handled: true, Status: 0, Stdout: catalog.VersionJSON}
+			}
 			return Result{Handled: true, Status: 0, Stdout: catalog.Version}
 		default:
 			return Result{Handled: true, Status: 0, Stdout: pageFor(program, arguments, catalog)}
@@ -91,26 +102,65 @@ func Resolve(program string, arguments []string, catalog Catalog) Result {
 	}
 }
 
-// informationalFlag reports which informational flag was written, if any.
+// InformationalRequest is what a command line asks for, read from the raw arguments.
+//
+// The two facts are collected in one pass because they are read from the same grammar:
+// a token is a flag only when it is not the value of the flag before it, and a `--`
+// terminator ends the scan. Two passes would be two copies of that rule, and the copies
+// would eventually disagree about which token is a value.
+type InformationalRequest struct {
+	// Flag is "help", "version", or empty when neither was written. The first
+	// informational flag in the command line wins, so `--help --version` asks for
+	// help: the caller wrote both and the earlier one is the more explicit intent.
+	Flag string
+	// JSON reports whether the caller asked for the JSON version object.
+	JSON bool
+}
+
+// ScanInformational reads the informational request from the raw arguments.
 //
 // A token is a flag only when it is not the value of the flag before it. Without that
 // check, `credential add --key-id --help` would print the help instead of naming a key
 // id, which is the same defect the CLI had with `--path --help`: a scan of the argument
 // text cannot tell a flag from a value, and the answer then comes from a string
 // comparison rather than from the grammar.
-func informationalFlag(arguments []string, valueFlags []string) (string, bool) {
+//
+// The scan reads the raw arguments rather than a parsed flag set, because Go's flag
+// package stops parsing at the first positional argument, so `list -v` would never
+// reach the flag set. The value-consuming set comes from the same declaration the
+// parser uses, so a new option is covered without a second list.
+//
+// A `--` terminator ends the scan: everything after it is a positional argument, so
+// `-- --version` names a file rather than asking for the version.
+//
+// Three spellings of the JSON switch are handled: `--json`, `--json=true`, and
+// `--json=false`, which turns the request off. The later spelling wins, so a caller
+// that wrote both receives the value of the last one.
+func ScanInformational(arguments []string, valueFlags []string) InformationalRequest {
+	request := InformationalRequest{}
 	for index, argument := range arguments {
+		if argument == "--" {
+			return request
+		}
 		if index > 0 && takesValue(arguments[index-1], valueFlags) {
 			continue
 		}
 		switch argument {
 		case "-h", "--help":
-			return "help", true
-		case "--version":
-			return "version", true
+			if request.Flag == "" {
+				request.Flag = "help"
+			}
+		case "-v", "--version":
+			if request.Flag == "" {
+				request.Flag = "version"
+			}
+		case "--json", "--json=true":
+			request.JSON = true
+		case "--json=false":
+			request.JSON = false
 		}
 	}
-	return "", false
+	return request
 }
 
 // takesValue reports whether a token consumes the token after it.

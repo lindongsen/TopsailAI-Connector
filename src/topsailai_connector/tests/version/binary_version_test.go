@@ -21,6 +21,7 @@
 package version_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,19 +84,76 @@ func buildWithSentinel(t *testing.T, dir string, command string, sentinel string
 	return output
 }
 
-// versionLine runs a binary with --version and returns its first line.
-func versionLine(t *testing.T, binary string) string {
+// versionBlock runs a binary with --version and returns its lines.
+//
+// The contract's human-readable layout is a block: the first line carries the component
+// and the version, and the detail lines carry the commit, the tree state, the build date,
+// the toolchain and the compiler. This helper used to require exactly one line, which
+// pinned the deviation the contract forbids: a binary that printed only `name version`
+// passed, and the missing build metadata was invisible.
+func versionBlock(t *testing.T, binary string) []string {
 	t.Helper()
 	command := exec.Command(binary, "--version")
 	combined, err := command.Output()
 	if err != nil {
 		t.Fatalf("%s --version failed: %v", binary, err)
 	}
-	lines := strings.Split(strings.TrimRight(string(combined), "\n"), "\n")
-	if len(lines) != 1 {
-		t.Fatalf("%s --version printed %d lines, want 1: %q", binary, len(lines), combined)
+	if len(combined) == 0 {
+		t.Fatalf("%s --version printed nothing", binary)
 	}
-	return lines[0]
+	if !strings.HasSuffix(string(combined), "\n") {
+		t.Fatalf("%s --version does not end with a newline: %q", binary, combined)
+	}
+	if strings.HasSuffix(string(combined), "\n\n") {
+		t.Fatalf("%s --version ends with a blank line: %q", binary, combined)
+	}
+	return strings.Split(strings.TrimRight(string(combined), "\n"), "\n")
+}
+
+// versionLine runs a binary with --version and returns its first line.
+func versionLine(t *testing.T, binary string) string {
+	t.Helper()
+	return versionBlock(t, binary)[0]
+}
+
+// versionJSON runs a binary with --version --json and returns the parsed object.
+func versionJSON(t *testing.T, binary string) map[string]any {
+	t.Helper()
+	command := exec.Command(binary, "--version", "--json")
+	combined, err := command.Output()
+	if err != nil {
+		t.Fatalf("%s --version --json failed: %v", binary, err)
+	}
+	printed := string(combined)
+	if strings.Count(printed, "\n") != 1 || !strings.HasSuffix(printed, "\n") {
+		t.Fatalf("%s --version --json = %q, want exactly one line", binary, printed)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(printed), &payload); err != nil {
+		t.Fatalf("%s --version --json is not one JSON object: %v: %q", binary, err, printed)
+	}
+	return payload
+}
+
+// requireVersionContractKeys checks the JSON object carries every key the contract names.
+//
+// The key set is the contract, not a convenience: a consumer reads `treeState` to know
+// whether the running bytes match HEAD, and `toolchain` to know which compiler produced
+// them. A missing key is a fact the binary cannot answer.
+func requireVersionContractKeys(t *testing.T, binary string, payload map[string]any) {
+	t.Helper()
+	for _, key := range []string{"component", "version", "commit", "treeState", "buildDate", "toolchain", "compiler", "os", "arch"} {
+		if _, present := payload[key]; !present {
+			t.Errorf("%s --version --json has no %q key: %v", binary, key, payload)
+		}
+	}
+	if payload["component"] != filepath.Base(binary) {
+		t.Errorf("%s --version --json component = %v, want %s", binary, payload["component"], filepath.Base(binary))
+	}
+	// toolchain never repeats the platform in JSON; os and arch are separate keys.
+	if toolchain, ok := payload["toolchain"].(string); ok && strings.Contains(toolchain, "/") {
+		t.Errorf("%s --version --json toolchain = %q, want no platform", binary, toolchain)
+	}
 }
 
 // TestBinaryReportsTheInjectedVersion proves the linker seam reaches the program.
@@ -113,6 +171,14 @@ func TestBinaryReportsTheInjectedVersion(t *testing.T) {
 	}
 	if strings.Contains(line, "devel") {
 		t.Errorf("--version = %q, want no devel placeholder when a version was injected", line)
+	}
+
+	// The JSON object reads the same seam, so a binary that wired only the human
+	// block would report the sentinel in one form and the placeholder in the other.
+	payload := versionJSON(t, binary)
+	requireVersionContractKeys(t, binary, payload)
+	if payload["version"] != "9.9.9-sentinel" {
+		t.Errorf("--version --json version = %v, want the injected sentinel", payload["version"])
 	}
 }
 
@@ -163,6 +229,25 @@ func TestEveryBinaryReportsTheProductVersion(t *testing.T) {
 		if strings.Contains(line, "devel") {
 			t.Errorf("%s --version = %q, want no devel placeholder", name, line)
 		}
+
+		// The JSON object is the stable contract for scripts, so it is checked for
+		// every binary rather than for one representative: a binary whose catalog
+		// entry was forgotten would print an empty object and still pass the human
+		// check above.
+		payload := versionJSON(t, binary)
+		requireVersionContractKeys(t, binary, payload)
+		if payload["version"] != productVersion {
+			t.Errorf("%s --version --json version = %v, want %q from VERSION", name, payload["version"], productVersion)
+		}
+		if payload["commit"] == "unknown" {
+			t.Errorf("%s --version --json commit = unknown, want the recorded revision", name)
+		}
+		if payload["treeState"] != "clean" && payload["treeState"] != "dirty" {
+			t.Errorf("%s --version --json treeState = %v, want clean or dirty", name, payload["treeState"])
+		}
+		if payload["buildDate"] == "unknown" {
+			t.Errorf("%s --version --json buildDate = unknown, want the injected build time", name)
+		}
 	}
 }
 
@@ -198,5 +283,17 @@ func TestUnstampedBuildDoesNotClaimARelease(t *testing.T) {
 	}
 	if fields[1] == "" {
 		t.Errorf("--version = %q, want a non-empty version", line)
+	}
+
+	// The JSON object must carry the same deliberate placeholder, not an empty
+	// string: a consumer has to be able to tell "not injected" from "injected but
+	// blank", and an empty version would read as the latter.
+	payload := versionJSON(t, binary)
+	requireVersionContractKeys(t, binary, payload)
+	if payload["version"] != "0.0.0-unpackaged" {
+		t.Errorf("--version --json version = %v, want 0.0.0-unpackaged", payload["version"])
+	}
+	if payload["buildDate"] != "unknown" {
+		t.Errorf("--version --json buildDate = %v, want unknown when nothing was injected", payload["buildDate"])
 	}
 }

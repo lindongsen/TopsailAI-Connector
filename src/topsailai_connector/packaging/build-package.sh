@@ -75,6 +75,41 @@ TMP_DIR=${TMP_DIR:-.tmp}
 # wrote to bin/ would leave a never-expiring credential in the folder an operator
 # copies artifacts from.
 ENV_DIR=${ENV_DIR:-$BIN_DIR}
+# PACKAGE_VERSION and PACKAGE_BUILD_DATE are the two facts the version contract
+# requires the linker to stamp into a binary. They arrive from the Makefile, which
+# is the single place a caller looks for the knobs, and they are passed to every
+# build site below.
+#
+# Without them the packaged Node reports "devel": the module build information
+# cannot carry the product version, because debug.ReadBuildInfo reports
+# Main.Version, which is "(devel)" for a working-tree build and is a struct field
+# the runtime fills in rather than a package-level variable the linker can reach.
+# The packaged Node is the binary an operator actually runs, so a "devel" there is
+# the one place the placeholder is most expensive.
+#
+# PACKAGE_VERSION is the base product version, never the packaging revision: a
+# development package is versioned 0.x.y-0.dev<time>.<commit> while the binary
+# inside it reports 0.x.y, and that difference is correct.
+PACKAGE_VERSION=${PACKAGE_VERSION:-}
+PACKAGE_BUILD_DATE=${PACKAGE_BUILD_DATE:-}
+
+# version_ldflags returns the linker flags that stamp the product version.
+#
+# It is a function rather than a variable because the two build sites below are in
+# different branches, and a variable computed once would have to be threaded through
+# both. A missing value is not an error: a caller that runs this script directly
+# without the Makefile gets an unstamped binary that reports 0.0.0-unpackaged, which
+# is truthful, rather than a build that fails for a reason unrelated to packaging.
+version_ldflags() {
+	local flags=""
+	if [ -n "$PACKAGE_VERSION" ]; then
+		flags="-X topsailai_connector/internal/helpdispatch.injectedVersion=$PACKAGE_VERSION"
+	fi
+	if [ -n "$PACKAGE_BUILD_DATE" ]; then
+		flags="$flags -X topsailai_connector/internal/helpdispatch.injectedBuildDate=$PACKAGE_BUILD_DATE"
+	fi
+	printf '%s' "$flags"
+}
 
 fail() {
 	echo "package: $*" >&2
@@ -532,6 +567,14 @@ if [ "$EMBED_CONFIG" = "1" ]; then
 	if [ "$EMBED_STATELESS" = "1" ]; then
 		LDFLAGS="$LDFLAGS -X topsailai_connector/internal/node/embedded.Stateless=1"
 	fi
+	# The product version is stamped here as well as in the Makefile's own build
+	# recipes, because this branch assembles its own flag list and never sees
+	# VERSION_LDFLAGS. A packaged Node that reported "devel" would be the binary an
+	# operator actually runs, which is the worst place for the placeholder.
+	VERSION_FLAGS=$(version_ldflags)
+	if [ -n "$VERSION_FLAGS" ]; then
+		LDFLAGS="$LDFLAGS $VERSION_FLAGS"
+	fi
 	(
 		cd "$ROOT"
 		GOOS="$PACKAGE_GOOS" GOARCH="$PACKAGE_GOARCH" go build -ldflags "$LDFLAGS" -o "$OUTPUT_PATH" ./cmd/connector-node
@@ -539,9 +582,13 @@ if [ "$EMBED_CONFIG" = "1" ]; then
 	[ -x "$OUTPUT_PATH" ] || fail "the embedded build produced no $OUTPUT_PATH"
 else
 	echo "package: building connector-node for $PACKAGE_GOOS/$PACKAGE_GOARCH" >&2
+	# This branch passes no embedded configuration, but it still ships a binary an
+	# operator runs, so it carries the product version for the same reason the
+	# embedded branch does.
+	VERSION_FLAGS=$(version_ldflags)
 	(
 		cd "$ROOT"
-		GOOS="$PACKAGE_GOOS" GOARCH="$PACKAGE_GOARCH" go build -o "$STAGE/$NODE_BINARY" ./cmd/connector-node
+		GOOS="$PACKAGE_GOOS" GOARCH="$PACKAGE_GOARCH" go build -ldflags "$VERSION_FLAGS" -o "$STAGE/$NODE_BINARY" ./cmd/connector-node
 	)
 
 	# The node id and the node credential are generated with the Node's own commands

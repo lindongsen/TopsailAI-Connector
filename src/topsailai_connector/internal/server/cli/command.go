@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"topsailai_connector/internal/helpdispatch"
 	"topsailai_connector/internal/protocol"
 	"topsailai_connector/internal/security"
 )
@@ -150,43 +151,34 @@ func RunAs(program string, arguments []string, lookup func(string) string, stdou
 	return 0
 }
 
-// handleInformational answers --help, --version and the help subcommand.
+// handleInformational answers --help, -h, --version, -v and the help subcommand.
 //
 // It reports whether the invocation was answered, so the caller can return the status
 // without parsing. A help request is answered with status 0 because it succeeded at
 // what it asked for. An operation named to `help` that this program does not offer is
 // status 2, because the request named something that does not exist.
 //
-// The flags are read through the same registration parseArguments uses, rather than by
-// scanning the arguments for the literal text. A scan cannot tell a flag from a value:
-// `--path --help` names a file called --help, and a scan would print the help instead
-// of reporting the path. Letting the parser decide means the answer comes from the
-// grammar rather than from a string comparison.
+// The request is read from the raw arguments through helpdispatch.ScanInformational
+// rather than from a parsed flag set. Go's flag package stops parsing at the first
+// positional argument, so `file.read --version` would never reach the flag set and the
+// caller would receive an operation error instead of the version. The scan also tells a
+// flag from a value, so `--path --help` names a file called --help rather than asking
+// for help.
 func handleInformational(program string, arguments []string, stdout, stderr io.Writer) (bool, int) {
-	// A parse error is not reported here. The caller parses again and reports it with
-	// the same program name, so reporting it twice would print two lines for one
-	// mistake. An unparseable command line cannot be a help request, so falling
-	// through is correct.
-	parsed := newCLIFlags()
-	if err := parsed.set.Parse(arguments); err == nil {
-		helpRequested := false
-		versionRequested := false
-		parsed.set.Visit(func(visited *flag.Flag) {
-			switch visited.Name {
-			case "h", "help":
-				helpRequested = true
-			case "version":
-				versionRequested = true
-			}
-		})
-		if helpRequested {
-			fmt.Fprint(stdout, helpText(program))
+	request := helpdispatch.ScanInformational(arguments, valueFlagNames(newCLIFlags().set))
+	switch request.Flag {
+	case "help":
+		fmt.Fprint(stdout, helpText(program))
+		return true, 0
+	case "version":
+		// --json replaces the human-readable block rather than appending to it, so a
+		// caller that asked for JSON receives one parseable object.
+		if request.JSON {
+			fmt.Fprint(stdout, versionJSONText(program))
 			return true, 0
 		}
-		if versionRequested {
-			fmt.Fprint(stdout, versionText(program))
-			return true, 0
-		}
+		fmt.Fprint(stdout, versionText(program))
+		return true, 0
 	}
 
 	// The help subcommand is a positional form, so it is read from the arguments
@@ -277,13 +269,17 @@ func newCLIFlags() *cliFlags {
 	// flag.Value because the flag package has no slice type of its own.
 	registered.argv = &argvFlag{}
 	set.Var(registered.argv, "arg", "one command line element for command.exec; repeat for each argument")
-	// -h, --help and --version are registered rather than left to the parser's
+	// -h, --help, -v and --version are registered rather than left to the parser's
 	// built-in behaviour. Without a registered "h", flag.Parse returns ErrHelp and
 	// prints its own usage, which would bypass the help text this program documents.
-	// Registering them also lets handleInformational ask Visit which of them was
-	// written, instead of scanning the arguments for the literal text.
+	// Registering them also lets the informational scan derive the value-consuming set
+	// from the same declaration the parser uses.
+	//
+	// -v is an alias for --version, not a verbose switch. The version contract names
+	// both spellings, and this program has no verbose mode for -v to collide with.
 	set.Bool("h", false, "print this help and exit 0")
 	set.Bool("help", false, "print this help and exit 0")
+	set.Bool("v", false, "print the build version and exit 0")
 	set.Bool("version", false, "print the build version and exit 0")
 	return registered
 }

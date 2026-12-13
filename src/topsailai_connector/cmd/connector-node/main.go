@@ -111,9 +111,10 @@ const programName = "connector-node"
 // who asked for help and received the main page.
 func catalog() helpdispatch.Catalog {
 	return helpdispatch.Catalog{
-		Main:    nodehelp.Main(programName),
-		Version: helpdispatch.Version(programName),
-		Pages: map[string]string{
+		Main:        nodehelp.Main(programName),
+		Version:     helpdispatch.Version(programName),
+		VersionJSON: helpdispatch.VersionJSON(programName),
+		Pages:       map[string]string{
 			"run":               nodehelp.Run(programName),
 			"id":                nodehelp.ID(programName),
 			"regenerate":        nodehelp.Regenerate(programName),

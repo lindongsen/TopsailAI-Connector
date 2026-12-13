@@ -10,8 +10,9 @@ import (
 // version line, a page for a command, a page for a two-word command, and a value flag.
 func testCatalog() Catalog {
 	return Catalog{
-		Main:    "MAIN PAGE",
-		Version: "prog 1.0\n",
+		Main:        "MAIN PAGE",
+		Version:     "prog 1.0\n",
+		VersionJSON: `{"component":"prog","version":"1.0"}` + "\n",
 		Pages: map[string]string{
 			"run":            "RUN PAGE",
 			"credential":     "CREDENTIAL PAGE",

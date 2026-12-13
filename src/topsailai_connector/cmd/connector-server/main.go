@@ -130,9 +130,10 @@ const programName = "connector-server"
 // and every exit status, and two copies of one interface drift apart.
 func catalog() helpdispatch.Catalog {
 	return helpdispatch.Catalog{
-		Main:    serverhelp.Main(programName),
-		Version: helpdispatch.Version(programName),
-		Pages: map[string]string{
+		Main:        serverhelp.Main(programName),
+		Version:     helpdispatch.Version(programName),
+		VersionJSON: helpdispatch.VersionJSON(programName),
+		Pages:       map[string]string{
 			"run": serverhelp.Run(programName),
 			"cli": serverhelp.CLI(programName),
 		},

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"flag"
 	"strings"
 
 	"topsailai_connector/internal/helpdispatch"
@@ -565,6 +566,42 @@ EXAMPLE
 // applied to the shared implementation left this binary still reporting "devel".
 func versionText(program string) string {
 	return helpdispatch.Version(program)
+}
+
+// versionJSONText renders the version as the one-line JSON object.
+//
+// It delegates for the same reason versionText does: the JSON keys are a stable
+// contract, and a second rendering here would be a second definition of them. A
+// consumer that parsed this binary's object and then failed on another binary's would
+// have found the drift only after shipping.
+func versionJSONText(program string) string {
+	return helpdispatch.VersionJSON(program)
+}
+
+// valueFlagNames returns the flags that consume the following token.
+//
+// The set is derived from the registration rather than listed a second time, because a
+// second list drifts: a new option that takes a value would be missing from it, and the
+// scan would then read that option's value as a flag. A flag is value-consuming when it
+// is not a boolean, which is the property the flag package itself uses to decide whether
+// to consume the next token.
+//
+// A one-character flag is returned under both spellings, because the flag package accepts
+// `-o` and `--o` alike. Measured 2026-12-13: returning only `--o` made `-o -v` answer the
+// version request, so a caller writing the result to a file named `-v` received a version
+// block instead, which is the defect rule 3 of the version contract forbids.
+func valueFlagNames(set *flag.FlagSet) []string {
+	names := make([]string, 0, 8)
+	set.VisitAll(func(registered *flag.Flag) {
+		if _, isBoolean := registered.Value.(interface{ IsBoolFlag() bool }); isBoolean {
+			return
+		}
+		names = append(names, "--"+registered.Name)
+		if len(registered.Name) == 1 {
+			names = append(names, "-"+registered.Name)
+		}
+	})
+	return names
 }
 
 // replaceProgram substitutes the program name into a help text.
