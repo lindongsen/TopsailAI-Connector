@@ -376,9 +376,18 @@ build: build-server build-node build-cli
 # printing "devel" beside two printing 0.1.0, which is the defect this seam exists to
 # remove; tests/version/binary_version_test.go runs `make build` and compares all
 # three, so a forgotten flag fails the suite rather than shipping.
+#
+# The Server binary is built statically, because the only consumer of this path is
+# the container image and that image is alpine, which links musl rather than glibc.
+# Measured 2026-12-14: the default build links libc, libresolv and libpthread, and
+# running it in alpine:latest fails with "exec /cs: no such file or directory" --
+# a message that names the binary and hides the real cause, a missing interpreter.
+# The static build reports "statically linked" and runs in the same image. This is
+# the same CGO value the deb and release recipes already pass, so every artifact of
+# one build now carries one binary rather than two that differ in linkage.
 build-server:
 	@mkdir -p $(BIN_DIR)
-	go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
+	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
 
 build-node:
 	@mkdir -p $(BIN_DIR)
@@ -892,7 +901,7 @@ release-check:
 # and a release whose artifact disagrees with it cannot be rolled back to a single
 # pair. The verification is a script rather than a block here so that a test can
 # execute it.
-release:
+release: build-server
 	@bash $(RELEASE_GUARD) --project-dir $(CURDIR) --revision $(REVISION) --check-remote
 	@echo "==> Clearing the packaging output so no stale package survives"
 	@$(DEB_CLEAN_COMMANDS)
