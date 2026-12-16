@@ -189,10 +189,20 @@ fi
 # and a second release of it would rewrite what the tag means. The refusal names
 # the remedy, because repackaging an already-released version is a legitimate
 # need: it takes a higher revision and no second tag.
+#
+# Idempotent release: if the tag already exists and points at HEAD, the release
+# is already done and we skip. If the tag exists but points at a different commit,
+# that is an error (the tag names a different version).
 release_tag="v$base_version"
 if git -C "$project_dir" rev-parse -q --verify "refs/tags/$release_tag" >/dev/null 2>&1; then
-    next_revision=$((revision + 1))
-    fail "tag [$release_tag] already exists; a tag is never moved. To repackage the already-released version $base_version, run: make release REVISION=$next_revision"
+    tag_commit=$(git -C "$project_dir" rev-parse -q --verify "refs/tags/${release_tag}^{commit}" 2>/dev/null || true)
+    head_commit=$(git -C "$project_dir" rev-parse HEAD)
+    if [ "$tag_commit" = "$head_commit" ]; then
+        echo "release-guard: tag [$release_tag] already points at HEAD [$head_commit]; release is idempotent, skipping"
+        exit 0
+    else
+        fail "tag [$release_tag] exists but points at [$tag_commit], not HEAD [$head_commit]; a tag is never moved. To repackage the already-released version $base_version, run: make release REVISION=$((revision + 1))"
+    fi
 fi
 
 if [ "$check_remote" = "1" ]; then
