@@ -99,17 +99,22 @@ func NewDispatcher(authority *Authority, holder *IdentityHolder, window time.Dur
 }
 
 // authorize runs the fixed check order described on Dispatcher and returns the
-// scope a granted request may use.
+// scope a granted request may use and the secret its proof verified with.
 //
 // Both entry points call this function, so the JSON path and the content path
 // cannot drift apart. A refusal is returned as a response with ok false, and the
 // caller returns it unchanged rather than re-deriving a code.
-func (d *Dispatcher) authorize(request protocol.Request) (*Scope, protocol.Response, bool) {
+//
+// The secret is returned because an encrypted answer is sealed under a key derived
+// from the credential that verified the request. Returning it from the one place
+// that already looked it up means the sealing path cannot look up a different
+// credential than the one the proof was checked against.
+func (d *Dispatcher) authorize(request protocol.Request) (*Scope, security.Secret, protocol.Response, bool) {
 	// A dispatcher with no authority has no policy to consult. It is refused before
 	// any refusal is logged, because refuse dereferences the logger and a nil
 	// receiver would panic on the request path.
 	if d == nil || d.authority == nil {
-		return nil, protocol.Failure(protocol.CodeInternal), false
+		return nil, "", protocol.Failure(protocol.CodeInternal), false
 	}
 
 	// The identity is read once per request rather than captured at startup, so an
@@ -122,14 +127,15 @@ func (d *Dispatcher) authorize(request protocol.Request) (*Scope, protocol.Respo
 	credentials := d.holder.Credentials()
 
 	if request.NodeID != nodeID {
-		return nil, d.refuse(request, protocol.CodeDenied, "request is addressed to another node"), false
+		return nil, "", d.refuse(request, protocol.CodeDenied, "request is addressed to another node"), false
 	}
 
-	if err := d.verifyNodeProof(request, nodeID, credentials); err != nil {
+	secret, err := d.verifyNodeProof(request, nodeID, credentials)
+	if err != nil {
 		// The contract names this unauthenticated rather than denied: the caller did
 		// not prove it may talk to this Node at all, which is a different answer from
 		// "you may talk to this Node but not do that".
-		return nil, d.refuse(request, protocol.CodeUnauthenticated, "node proof does not verify"), false
+		return nil, "", d.refuse(request, protocol.CodeUnauthenticated, "node proof does not verify"), false
 	}
 
 	// A field that only another operation uses is refused, so a request cannot carry a
@@ -141,20 +147,20 @@ func (d *Dispatcher) authorize(request protocol.Request) (*Scope, protocol.Respo
 	// malformed rather than as denied, which keeps a shape error from looking like a
 	// policy decision.
 	if len(request.Data) > 0 {
-		return nil, d.refuse(request, protocol.CodeInvalidArgument, "request carries a data field, which no enabled operation uses"), false
+		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request carries a data field, which no enabled operation uses"), false
 	}
 	if len(request.Argv) > 0 && request.Operation != protocol.OperationCommandExec {
-		return nil, d.refuse(request, protocol.CodeInvalidArgument, "request carries an argv field, which only command.exec uses"), false
+		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request carries an argv field, which only command.exec uses"), false
 	}
 	if request.Operation == "" {
-		return nil, d.refuse(request, protocol.CodeInvalidArgument, "request names no operation"), false
+		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request names no operation"), false
 	}
 
 	scope, err := d.authority.AuthorizeOperation(request.Operation, request.Scope)
 	if err != nil {
-		return nil, d.refuse(request, CodeOf(err), "authorization refused: %v", err), false
+		return nil, "", d.refuse(request, CodeOf(err), "authorization refused: %v", err), false
 	}
-	return scope, protocol.Response{}, true
+	return scope, secret, protocol.Response{}, true
 }
 
 // Dispatch performs one request and returns the response a caller sees.
@@ -163,8 +169,14 @@ func (d *Dispatcher) authorize(request protocol.Request) (*Scope, protocol.Respo
 // network and a panic on a malformed request is a remote crash. The response carries
 // no detail string: the detail goes to the Node's log, where a path or a scope name
 // is allowed, and never to the caller, where it would be a leak.
+//
+// When the request asked for encryption, the payload is sealed under a key derived
+// from the credential that verified the proof. The Server relays the sealed bytes
+// and cannot open them, because it never holds that secret. A sealing failure is
+// refused as internal rather than answered in clear: a caller that asked for
+// ciphertext must never receive plaintext it would mistake for a sealed answer.
 func (d *Dispatcher) Dispatch(request protocol.Request) protocol.Response {
-	scope, refusal, ok := d.authorize(request)
+	scope, secret, refusal, ok := d.authorize(request)
 	if !ok {
 		return refusal
 	}
@@ -172,6 +184,13 @@ func (d *Dispatcher) Dispatch(request protocol.Request) protocol.Response {
 	payload, err := d.perform(scope, request)
 	if err != nil {
 		return d.refuse(request, CodeOf(err), "operation failed: %v", err)
+	}
+	if request.Encrypt {
+		sealed, err := sealResponsePayload(secret, request, payload)
+		if err != nil {
+			return d.refuse(request, protocol.CodeInternal, "sealing the response payload failed: %v", err)
+		}
+		payload = sealed
 	}
 	return protocol.Success(payload)
 }
@@ -191,12 +210,21 @@ func (d *Dispatcher) Dispatch(request protocol.Request) protocol.Response {
 // Every operation other than `file.read` returns its documented JSON payload and no
 // content, so a caller can route on the returned content being empty rather than on
 // the operation name.
+//
+// An encrypted request is delegated to Dispatch before authorization, because a
+// sealed answer is one JSON payload and has no content frame to send. Delegating
+// before authorize also keeps the proof nonce admitted exactly once: authorizing
+// here and again inside Dispatch would record the same nonce twice and the second
+// admission would be refused as a replay.
 func (d *Dispatcher) DispatchWithContent(request protocol.Request) (protocol.Response, []byte, protocol.ContentHeader, error) {
-	scope, refusal, ok := d.authorize(request)
+	if request.Encrypt {
+		return d.Dispatch(request), nil, protocol.ContentHeader{}, nil
+	}
+
+	scope, _, refusal, ok := d.authorize(request)
 	if !ok {
 		return refusal, nil, protocol.ContentHeader{}, nil
 	}
-
 	if request.Operation != protocol.OperationFileRead {
 		payload, err := d.perform(scope, request)
 		if err != nil {
@@ -232,7 +260,8 @@ func (d *Dispatcher) DispatchWithContent(request protocol.Request) (protocol.Res
 	return protocol.Success(metadata), content, header, nil
 }
 
-// verifyNodeProof verifies the Node HMAC proof and records its nonce.
+// verifyNodeProof verifies the Node HMAC proof, records its nonce and returns the
+// secret the proof verified with.
 //
 // The order is fixed: validate the shape, look up the key, check the timestamp,
 // verify the signature, then record the nonce. A nonce is recorded only after the
@@ -244,22 +273,27 @@ func (d *Dispatcher) DispatchWithContent(request protocol.Request) (protocol.Res
 // the nonce. Binding the node id is what stops a proof built for one Node from being
 // replayed against another, and binding the operation fields is what stops a caller
 // from keeping a valid proof and changing what it asks for.
-func (d *Dispatcher) verifyNodeProof(request protocol.Request, nodeID string, credentials *security.CredentialSet) error {
+//
+// The secret is returned so an encrypted answer is sealed under the credential that
+// verified the request. Looking the credential up a second time in the sealing path
+// would let a rotation between the two lookups seal under a key the caller does not
+// hold.
+func (d *Dispatcher) verifyNodeProof(request protocol.Request, nodeID string, credentials *security.CredentialSet) (security.Secret, error) {
 	proof := request.NodeAuth
 	if err := proof.Validate(security.SchemeNode); err != nil {
 		d.logger.Warn("connector-node refused a node proof", "node_id", nodeID, "reason", "malformed proof")
-		return err
+		return "", err
 	}
 
 	secret, present := credentials.Lookup(proof.KeyID)
 	if !present {
 		d.logger.Warn("connector-node refused a node proof", "node_id", nodeID, "node_key_id", proof.KeyID, "reason", "unknown key id")
-		return security.ErrProofMismatch
+		return "", security.ErrProofMismatch
 	}
 
 	if !security.TimestampWithinWindow(d.now().UnixMilli(), proof.TimestampMS, d.window.Milliseconds()) {
 		d.logger.Warn("connector-node refused a node proof", "node_id", nodeID, "node_key_id", proof.KeyID, "reason", "timestamp outside the window")
-		return security.ErrProofMismatch
+		return "", security.ErrProofMismatch
 	}
 
 	// The argv is bound only for `command.exec`, so the canonical form of every other
@@ -285,18 +319,19 @@ func (d *Dispatcher) verifyNodeProof(request protocol.Request, nodeID string, cr
 		request.RequestID,
 		proof.TimestampMS,
 		proof.Nonce,
+		request.Encrypt,
 		argv...,
 	)
 	if err := security.VerifySignature(secret, canonical, proof.Signature); err != nil {
 		d.logger.Warn("connector-node refused a node proof", "node_id", nodeID, "node_key_id", proof.KeyID, "reason", "signature does not verify")
-		return err
+		return "", err
 	}
 
 	if err := d.replay.Admit(proof.KeyID, proof.Nonce); err != nil {
 		d.logger.Warn("connector-node refused a node proof", "node_id", nodeID, "node_key_id", proof.KeyID, "reason", err.Error())
-		return err
+		return "", err
 	}
-	return nil
+	return secret, nil
 }
 
 // perform runs one authorized operation and encodes its payload.

@@ -98,6 +98,19 @@ type Request struct {
 	Length    int64          `json:"length,omitempty"`
 	Data      []byte         `json:"data,omitempty"`
 	Argv      []string       `json:"argv,omitempty"`
+	// Encrypt asks the Node to seal the response payload with a key derived from
+	// the node credential, so the Server relays ciphertext it cannot read.
+	//
+	// It is a request field rather than a Node setting because the choice belongs
+	// to the caller: one invocation may want the payload hidden from the relay and
+	// the next may not. It is bound into the node proof, so a party that alters the
+	// forwarded request cannot turn the mode on or off without breaking the
+	// signature, and a Node that does not understand the field refuses the request
+	// instead of answering in clear.
+	//
+	// The default is false, which is the behaviour every caller before this field
+	// received: the payload travels as it always did.
+	Encrypt bool `json:"encrypt,omitempty"`
 }
 
 // Response is the result of one Request. A non-success Code means the operation

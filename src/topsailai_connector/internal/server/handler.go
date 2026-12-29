@@ -462,6 +462,10 @@ type requestBody struct {
 	Length    int64              `json:"length,omitempty"`
 	Data      []byte             `json:"data,omitempty"`
 	Argv      []string           `json:"argv,omitempty"`
+	// Encrypt asks the Node to seal the response payload with a key derived from
+	// the node credential. The Server forwards the flag and never learns the key,
+	// so the answer it relays is ciphertext it cannot read.
+	Encrypt bool `json:"encrypt,omitempty"`
 }
 
 // decodeRequest decodes the body into a wire request.
@@ -497,6 +501,7 @@ func decodeRequest(payload []byte) (protocol.Request, error) {
 		Length:    body.Length,
 		Data:      body.Data,
 		Argv:      body.Argv,
+		Encrypt:   body.Encrypt,
 	}, nil
 }
 

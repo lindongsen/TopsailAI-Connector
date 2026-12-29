@@ -576,6 +576,7 @@ they configure the client role, not the Server role.
 | `CONNECTOR_CLI_NODE_CREDENTIAL` | none | The node credential in `key_id.secret` form. Required |
 | `CONNECTOR_CLI_NODE_ID` | none | The node id the request is addressed to. Required |
 | `CONNECTOR_CLI_ENV_FILE` | `.env.local` beside the executable | Read `KEY=VALUE` pairs from this dotenv file instead. Must be absolute |
+| `CONNECTOR_CLI_ENCRYPT` | `false` | Ask the Node to seal the response payload with the node credential. A boolean, read like the other CLI booleans |
 
 The CLI holds two credentials because it crosses two authentication boundaries, and
 each boundary is verified by a different party. The client credential is signed into

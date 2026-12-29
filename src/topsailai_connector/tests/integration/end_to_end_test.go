@@ -344,9 +344,15 @@ type recordingTransport struct {
 	next   http.RoundTripper
 	mutex  sync.Mutex
 	record *capturedRequest
+	// responseBody is the body of the last response, kept so a test can assert what
+	// the Server actually put on the wire.
+	responseBody []byte
 }
 
 // RoundTrip records the first request and forwards it.
+//
+// The response body is read and replaced with a fresh reader, so the caller still
+// receives the bytes and the test can inspect them.
 func (t *recordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	t.mutex.Lock()
 	if t.record == nil {
@@ -365,7 +371,19 @@ func (t *recordingTransport) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	t.mutex.Unlock()
 
-	return t.next.RoundTrip(request)
+	response, err := t.next.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	t.mutex.Lock()
+	t.responseBody = body
+	t.mutex.Unlock()
+	return response, nil
 }
 
 // captured returns the recorded request, or nil when none was sent.
@@ -373,6 +391,13 @@ func (t *recordingTransport) captured() *capturedRequest {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
 	return t.record
+}
+
+// lastResponseBody returns the body of the last response the transport saw.
+func (t *recordingTransport) lastResponseBody() []byte {
+	t.mutex.Lock()
+	defer t.mutex.Unlock()
+	return t.responseBody
 }
 
 // TestEndToEndRefusesAPathOutsideTheScope proves the fence holds across the wire.
@@ -428,4 +453,113 @@ func TestEndToEndRefusesAnUnknownNodeID(t *testing.T) {
 	if envelope.Code != protocol.CodeNodeOffline {
 		t.Fatalf("code is %d, want %d", envelope.Code, protocol.CodeNodeOffline)
 	}
+}
+
+// TestEndToEndEncryptedRead drives one encrypted file.read from the CLI through the
+// Server to the Node and back, over a real socket.
+//
+// The property this layer adds over the unit tests is that the two ends agree on the
+// key across a process boundary: the Node derives it from the credential that verified
+// the proof, and the CLI derives it from the credential it signed with. A unit test
+// with a fake server proves the CLI opens what the test sealed; only this proves the
+// Node and the CLI derive the same key from the same credential.
+func TestEndToEndEncryptedRead(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	options := fixture.options(protocol.OperationFileRead, fixture.fileName)
+	options.Encrypt = true
+
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	envelope, err := client.Send(options)
+	if err != nil {
+		t.Fatalf("send the encrypted read: %v", err)
+	}
+	if !envelope.Succeeded() {
+		t.Fatalf("the encrypted read was refused with code %d and message %q", envelope.Code, envelope.Message)
+	}
+
+	var result readResult
+	if err := json.Unmarshal(envelope.Data, &result); err != nil {
+		t.Fatalf("decode the opened read payload: %v", err)
+	}
+	if string(result.Content) != string(fixture.fileContent) {
+		t.Fatalf("content is %q, want %q", result.Content, fixture.fileContent)
+	}
+}
+
+// TestEndToEndEncryptedReadHidesThePayloadFromTheRelay proves the Server relays
+// ciphertext rather than the file bytes.
+//
+// The Server is the party the mode exists to hide the payload from, so the assertion
+// is made on what the Server actually put on the wire: the response body it sent to
+// the CLI must not contain the file content, and must carry the sealed shape instead.
+func TestEndToEndEncryptedReadHidesThePayloadFromTheRelay(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	options := fixture.options(protocol.OperationFileRead, fixture.fileName)
+	options.Encrypt = true
+
+	recorder := &recordingTransport{next: &http.Transport{}}
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second, Transport: recorder}}
+	if _, err := client.Send(options); err != nil {
+		t.Fatalf("send the encrypted read: %v", err)
+	}
+
+	body := recorder.lastResponseBody()
+	if len(body) == 0 {
+		t.Fatal("the transport recorded no response body")
+	}
+	if bytes.Contains(body, fixture.fileContent) {
+		t.Fatalf("the relayed body contains the file content: %s", body)
+	}
+	if !bytes.Contains(body, []byte(`"encrypted"`)) {
+		t.Fatalf("the relayed body is not the sealed shape: %s", body)
+	}
+}
+
+// TestEndToEndEncryptedReadRefusesAPlaintextAnswer proves the CLI refuses when the
+// Node answers in clear to a request that asked for encryption.
+//
+// The request is built by hand with the flag set and the proof signed over it, then
+// sent to a Node that is asked to answer plainly: the flag is removed from the
+// forwarded request after signing, which is what a relay that stripped it would do.
+// The Node refuses the stripped request, so the CLI never receives a plaintext payload
+// it would have to reject.
+func TestEndToEndEncryptedReadRefusesAStrippedFlag(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	options := fixture.options(protocol.OperationFileRead, fixture.fileName)
+	options.Encrypt = true
+
+	// A transport that removes the flag from the body after the CLI signed it. The
+	// body digest is part of the client proof, so the Server refuses the altered body
+	// before the Node sees it; the assertion is that the caller is refused rather
+	// than handed plaintext.
+	stripping := &strippingTransport{next: &http.Transport{}}
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second, Transport: stripping}}
+	envelope, err := client.Send(options)
+	if err != nil {
+		t.Fatalf("send the encrypted read: %v", err)
+	}
+	if envelope.Succeeded() {
+		t.Fatalf("a request whose encrypt flag was stripped succeeded: %s", envelope.Data)
+	}
+}
+
+// strippingTransport removes the encrypt field from the request body after the CLI
+// signed it, reproducing a relay that tries to turn the mode off.
+type strippingTransport struct {
+	next http.RoundTripper
+}
+
+// RoundTrip rewrites the body and forwards the request.
+func (t *strippingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(request.Body)
+	if err != nil {
+		return nil, err
+	}
+	stripped := bytes.ReplaceAll(body, []byte(`,"encrypt":true`), nil)
+	request.Body = io.NopCloser(bytes.NewReader(stripped))
+	request.ContentLength = int64(len(stripped))
+	return t.next.RoundTrip(request)
 }

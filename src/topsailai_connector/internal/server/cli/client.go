@@ -95,6 +95,14 @@ type Options struct {
 	// already exists is refused, because a read tool that silently overwrites a local
 	// file destroys work the caller did not ask it to touch.
 	Force bool
+	// Encrypt asks the Node to seal the response payload with a key derived from the
+	// node credential, so the Server relays ciphertext it cannot read.
+	//
+	// The flag is signed by the node proof, so a Server that strips it produces a
+	// request the Node refuses rather than a plaintext answer the caller mistakes for
+	// an encrypted one. The default is false, which is the behaviour every caller
+	// before this field received.
+	Encrypt bool
 }
 
 // Envelope is the response shape the Server returns.
@@ -129,6 +137,11 @@ type requestBody struct {
 	Offset    int64    `json:"offset,omitempty"`
 	Length    int64    `json:"length,omitempty"`
 	Argv      []string `json:"argv,omitempty"`
+	// Encrypt asks the Node to seal the response payload with a key derived from
+	// the node credential. It is omitted when false so the body of a request that
+	// did not ask for encryption is byte-identical to the body this program sent
+	// before the field existed.
+	Encrypt bool `json:"encrypt,omitempty"`
 }
 
 // Client sends one operation and returns the Server's envelope.
@@ -175,6 +188,11 @@ const truncatedHeader = "X-Connector-Truncated"
 // same request id: the client proof covers the HTTP request and the exact Node proof
 // header, and the Node proof covers the logical operation. The Server verifies the
 // first and forwards the second, so neither party can widen its own authority.
+//
+// When the caller asked for encryption, the payload is opened here with a key derived
+// from the node credential. A payload that does not open, or a plaintext answer to a
+// request that asked for ciphertext, is an error rather than data: a caller that
+// believed the answer was sealed must never be handed something the relay could read.
 func (c *Client) Send(options Options) (Envelope, error) {
 	request, err := c.buildRequest(options, false)
 	if err != nil {
@@ -187,7 +205,11 @@ func (c *Client) Send(options Options) (Envelope, error) {
 	}
 	defer response.Body.Close()
 
-	return decodeEnvelope(response.Body, c.limit())
+	envelope, err := decodeEnvelope(response.Body, c.limit())
+	if err != nil {
+		return Envelope{}, err
+	}
+	return decryptEnvelopePayload(options, envelope)
 }
 
 // SendRaw performs one operation and returns the file bytes without the envelope.
@@ -219,12 +241,21 @@ func (c *Client) SendRaw(options Options) (RawResponse, error) {
 		// decoded here, and the payload is read from the envelope rather than
 		// discarded, because discarding it would turn an older Server's answer into a
 		// successful read of zero bytes.
+		//
+		// An encrypted answer is a fourth case: a sealed payload is one JSON value and
+		// has no content frame to send, so the Server relays the envelope even though
+		// the caller asked for bytes. The payload is opened here before it is decoded
+		// as a read chunk, because a sealed payload is not a read chunk.
 		envelope, err := decodeEnvelope(response.Body, c.limit())
 		if err != nil {
 			return RawResponse{}, err
 		}
 		if !envelope.Succeeded() {
 			return RawResponse{}, fmt.Errorf("%s: %s", envelope.Code.Name(), envelope.Message)
+		}
+		envelope, err = decryptEnvelopePayload(options, envelope)
+		if err != nil {
+			return RawResponse{}, err
 		}
 		chunk, err := decodeReadChunk(envelope.Data)
 		if err != nil {
@@ -369,6 +400,7 @@ func (c *Client) buildRequest(options Options, raw bool) (*http.Request, error) 
 		Offset:    options.Offset,
 		Length:    options.Length,
 		Argv:      options.Argv,
+		Encrypt:   options.Encrypt,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encode request: %w", err)
@@ -408,6 +440,7 @@ func (c *Client) buildRequest(options Options, raw bool) (*http.Request, error) 
 		requestID,
 		nodeProof.TimestampMS,
 		nodeProof.Nonce,
+		options.Encrypt,
 		argv...,
 	)
 	nodeProof.Signature = security.Sign(options.NodeCredential.Secret, nodeCanonical)

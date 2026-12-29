@@ -530,3 +530,50 @@ func TestHandlerChecksOrderOfRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestHandlerForwardsTheEncryptFlag checks that the Server relays the caller's
+// encryption opt-in to the Node.
+//
+// The Server never holds the node secret, so it cannot seal or open a payload; its
+// only part in the mode is to forward the flag and relay the sealed answer. A Server
+// that dropped the flag would make every encrypted request fail at the Node, because
+// the flag is inside the signed canonical form.
+func TestHandlerForwardsTheEncryptFlag(t *testing.T) {
+	fixture := newFixture(t, true)
+	body := `{"operation":"file.read","scope":"project","path":"a.txt","encrypt":true}`
+
+	recorder := serve(fixture.handler, signedRequest(t, testNodeID, body))
+	if envelopeBody := decodeEnvelope(t, recorder); envelopeBody.Code != protocol.CodeSuccess {
+		t.Fatalf("code = %v, want success", envelopeBody.Code)
+	}
+
+	forwarded, ok := fixture.forwarder.last()
+	if !ok {
+		t.Fatal("no request was forwarded")
+	}
+	if !forwarded.Encrypt {
+		t.Fatal("forwarded encrypt = false, want true")
+	}
+}
+
+// TestHandlerRelaysASealedPayloadUnchanged checks that the Server relays a sealed
+// payload byte for byte and does not try to read it as a read result.
+//
+// The Server's read-content validation compares a size field with the bytes it
+// received. A sealed payload has neither, so a Server that applied that check to it
+// would refuse every encrypted read as a metadata mismatch.
+func TestHandlerRelaysASealedPayloadUnchanged(t *testing.T) {
+	fixture := newFixture(t, true)
+	sealed := []byte(`{"encrypted":"Q05FMQAAAAAAAAAAAAAAAAAA"}`)
+	fixture.forwarder.response = protocol.Success(sealed)
+
+	recorder := serve(fixture.handler, signedRequest(t, testNodeID, validBody))
+	body := decodeEnvelope(t, recorder)
+
+	if body.Code != protocol.CodeSuccess {
+		t.Fatalf("code = %v, want success", body.Code)
+	}
+	if string(body.Data) != string(sealed) {
+		t.Fatalf("data = %s, want %s", body.Data, sealed)
+	}
+}

@@ -63,6 +63,7 @@ func nodeProofFor(t *testing.T, nodeID, requestID, body string) string {
 		requestID,
 		timestamp,
 		nonce,
+		false,
 	)
 	return security.FormatProof(security.Proof{
 		Scheme:      security.SchemeNode,

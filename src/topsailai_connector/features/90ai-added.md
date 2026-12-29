@@ -281,3 +281,26 @@ terminal, so the interactive console does not attach and the address cannot be
 changed or a caller revoked while the Node runs in the background. And the stop is
 not graceful: the process ends rather than closing the channel, so the Server sees
 a dropped connection and the Node reconnects on the next start.
+
+## Optional payload encryption between the Node and the CLI
+
+A caller may set `encrypt` on a request to ask the Node to seal the response
+payload with a key derived from the node credential, and the CLI opens it locally
+with the same credential. The mode is opt-in per request; a request without the
+flag is unchanged byte for byte, and the canonical form of every existing request
+stays identical because the flag is appended to the node proof only when true.
+
+The Server never receives the node credential secret, so a key derived from it is
+invisible to the relay. The key is HKDF-SHA256 over the secret with the node id as
+the salt and a fixed domain-separation string plus the key id as the info; the
+AEAD is AES-256-GCM with a fresh random nonce per message and the node id, key id
+and request id as associated data. The sealed blob travels in the response `data`
+as `{"encrypted":"<base64url>"}`, so an encrypted answer always uses the JSON
+envelope and the Server's content validation is untouched.
+
+A mismatch in either direction is a refusal rather than a fallback: a caller that
+asked for encryption and received plaintext refuses, and a caller that did not ask
+and received a sealed payload refuses. A wrong key fails the GCM authentication
+and is reported as a refusal, never as data. The mode does not hide request
+metadata, does not protect against a compromised Node, and is not a replacement
+for TLS.

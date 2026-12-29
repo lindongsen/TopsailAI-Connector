@@ -284,6 +284,20 @@ func CanonicalClientRequest(method string, requestTarget string, bodyDigest stri
 	}, "\n")
 }
 
+// EncryptMarker is the canonical-form element that records the payload encryption
+// opt-in.
+//
+// It is appended only when the request asked for encryption, so the canonical form
+// of every request that did not ask is byte-identical to the form this function
+// produced before the field existed. That is what keeps a CLI built before the
+// feature authenticating against a Node built after it.
+//
+// Binding the flag is what stops a party that can alter the forwarded request from
+// turning the mode on or off while the signature still verifies. Without it a relay
+// could strip the opt-in and hand the caller a plaintext answer, and the caller
+// would have no way to tell that the request it signed is not the request that ran.
+const EncryptMarker = "encrypt=1"
+
 // CanonicalNodeOperation builds the exact bytes a Node proof signs.
 //
 // The Node receives a reconstructed channel request rather than the original HTTP
@@ -304,7 +318,11 @@ func CanonicalClientRequest(method string, requestTarget string, bodyDigest stri
 // the same canonical text. Without it, `["a", "b"]` and a single element containing a
 // newline and `b` would collide, and a collision in a signed input is a signature that
 // covers less than it appears to.
-func CanonicalNodeOperation(nodeID string, keyID string, operation string, scope string, path string, offset int64, length int64, requestID string, timestampMS int64, nonce string, argv ...string) string {
+//
+// encrypt is a plain parameter rather than a variadic element because it is a
+// property of every operation, not of one. It appends EncryptMarker only when true,
+// so the canonical form of a request that did not ask for encryption is unchanged.
+func CanonicalNodeOperation(nodeID string, keyID string, operation string, scope string, path string, offset int64, length int64, requestID string, timestampMS int64, nonce string, encrypt bool, argv ...string) string {
 	fields := []string{
 		SchemeNode,
 		strconv.Itoa(ProofVersion),
@@ -322,6 +340,9 @@ func CanonicalNodeOperation(nodeID string, keyID string, operation string, scope
 	if len(argv) > 0 {
 		fields = append(fields, strconv.Itoa(len(argv)))
 		fields = append(fields, argv...)
+	}
+	if encrypt {
+		fields = append(fields, EncryptMarker)
 	}
 	return strings.Join(fields, "\n")
 }

@@ -388,6 +388,12 @@ FLAGS
         Print the whole response envelope instead of just the content.
         Environment: CONNECTOR_CLI_JSON
 
+  --encrypt
+        Ask the Node to seal the response payload with a key derived from the node
+        credential, and open it locally with the same credential. The Server relays
+        ciphertext and cannot read the payload. Off by default.
+        Environment: CONNECTOR_CLI_ENCRYPT
+
   --request-id ID
         The request identifier to send, for correlating a call with a Server log. An
         empty value generates one.

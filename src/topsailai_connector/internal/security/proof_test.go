@@ -115,7 +115,7 @@ func TestProofValidateMatchesParseProof(t *testing.T) {
 func TestSignAndVerify(t *testing.T) {
 	secret := testSecret(t)
 	other := testSecret(t)
-	canonical := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("a", NonceHexLength))
+	canonical := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("a", NonceHexLength), false)
 
 	signature := Sign(secret, canonical)
 	if err := VerifySignature(secret, canonical, signature); err != nil {
@@ -134,20 +134,20 @@ func TestSignAndVerify(t *testing.T) {
 func TestVerifySignatureRefusesChangedCanonical(t *testing.T) {
 	secret := testSecret(t)
 	nonce := strings.Repeat("a", NonceHexLength)
-	original := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce)
+	original := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false)
 	signature := Sign(secret, original)
 
 	changed := []string{
-		CanonicalNodeOperation("node_other", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "other", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.stat", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "tool", "a.txt", 0, 10, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "b.txt", 0, 10, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 1, 10, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 11, "req_1", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_2", 1794470400000, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400001, nonce),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("b", NonceHexLength)),
+		CanonicalNodeOperation("node_other", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "other", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.stat", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "tool", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "b.txt", 0, 10, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 1, 10, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 11, "req_1", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_2", 1794470400000, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400001, nonce, false),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("b", NonceHexLength), false),
 	}
 	for index, canonical := range changed {
 		if err := VerifySignature(secret, canonical, signature); err == nil {
@@ -160,7 +160,7 @@ func TestVerifySignatureRefusesChangedCanonical(t *testing.T) {
 // be replayed into the other.
 func TestCanonicalInputsAreDomainSeparated(t *testing.T) {
 	client := CanonicalClientRequest("POST", "/v1/nodes/node_abc/operations", "-", "-", "req_1", 1, "nonce")
-	node := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 0, "req_1", 1, "nonce")
+	node := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 0, "req_1", 1, "nonce", false)
 	if strings.HasPrefix(node, SchemeClient) {
 		t.Errorf("node canonical input starts with the client scheme")
 	}
@@ -358,5 +358,37 @@ func TestReplayCacheConcurrentAdmitAdmitsOnce(t *testing.T) {
 	}
 	if admitted != 1 {
 		t.Errorf("admitted %d copies of one nonce, want exactly 1", admitted)
+	}
+}
+
+// TestCanonicalNodeOperationBindsTheEncryptFlag checks that the encryption opt-in is
+// inside the signed input, and that a request that did not ask for it signs exactly
+// the bytes this function produced before the flag existed.
+//
+// The first half is what stops a relay from stripping the opt-in and handing the
+// caller a plaintext answer: the Node rebuilds the canonical form from the request it
+// received, so a stripped flag produces a different canonical form and the signature
+// fails. The second half is what keeps a CLI built before the feature authenticating
+// against a Node built after it.
+func TestCanonicalNodeOperationBindsTheEncryptFlag(t *testing.T) {
+	nonce := strings.Repeat("a", NonceHexLength)
+	plain := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false)
+	encrypted := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, true)
+
+	if plain == encrypted {
+		t.Fatal("the encrypt flag did not change the canonical form")
+	}
+	if strings.Contains(plain, EncryptMarker) {
+		t.Fatalf("canonical form = %q, want no encrypt marker when the flag is false", plain)
+	}
+	if !strings.HasSuffix(encrypted, "\n"+EncryptMarker) {
+		t.Fatalf("canonical form = %q, want the encrypt marker appended last", encrypted)
+	}
+
+	// The canonical form of a request that did not ask for encryption must be the
+	// exact text the pre-feature build produced: twelve lines, no marker.
+	lines := strings.Split(plain, "\n")
+	if len(lines) != 12 {
+		t.Fatalf("canonical form has %d lines, want 12: %q", len(lines), plain)
 	}
 }

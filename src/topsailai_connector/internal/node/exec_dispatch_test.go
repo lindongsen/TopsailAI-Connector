@@ -187,6 +187,7 @@ func signExecRequestWithoutArgv(t *testing.T, nodeID string, argv []string) prot
 		requestID,
 		timestamp,
 		nonce,
+		false,
 	)
 	return protocol.Request{
 		NodeID:    nodeID,

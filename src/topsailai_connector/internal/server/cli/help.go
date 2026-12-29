@@ -165,6 +165,24 @@ FLAGS
         Permit -o to replace an existing file. Requires -o.
         Environment: CONNECTOR_CLI_FORCE
 
+  --encrypt
+        Ask the Node to seal the response payload with a key derived from the
+        node credential, and open it locally with the same credential. The
+        Server relays ciphertext it cannot read, because it never holds that
+        secret. The flag is signed by the node proof, so a Server that strips
+        it produces a request the Node refuses rather than a plaintext answer.
+
+        What this does not hide: the node id, the operation, the scope, the
+        path, the offset, the length, the request id and both proof headers
+        still travel in clear, and the Node itself can always read what it
+        serves. It is not a replacement for TLS.
+
+        A caller that asked for encryption and received a plaintext payload
+        refuses, and so does a caller that did not ask and received a sealed
+        one. A key mismatch fails the authentication and is reported as an
+        error, never as data.
+        Environment: CONNECTOR_CLI_ENCRYPT
+
   --json
         Print the whole response envelope as one JSON object instead of the
         operation's own output. Cannot be combined with -o, because one wraps

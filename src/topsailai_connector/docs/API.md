@@ -303,6 +303,7 @@ cannot disagree about a missing field.
 | `length` | int64 | no | Byte count for `file.read`. `0` means up to the response cap |
 | `data` | base64 | no | Reserved for `file.write`. Refused in the first version |
 | `argv` | string array | depends | The command line for `command.exec`: the first element is the program and each later element is one argument. Required for `command.exec` and refused for every other operation |
+| `encrypt` | bool | no | Ask the Node to seal the response payload with a key derived from the node credential. Default `false` |
 
 `file.write` is refused with `unsupported_operation` even though the wire contract
 declares it. The refusal is at dispatch, not at advertisement, so it does not
@@ -420,6 +421,47 @@ request was refused" by the status and the `code`.
 
 The raw shape is a caller-facing encoding only. It does not change what the Server
 validates, what the Node authorizes, or which transport the channel negotiated.
+
+### Opting in to an encrypted payload
+
+A caller that does not want the Server to read the answer sets `encrypt` on the
+request body. The Node then seals the payload with a key derived from the node
+credential, and the CLI opens it locally with the same credential. The mode is
+opt-in per request; a request without `encrypt` is unchanged byte for byte.
+
+The Server never receives the node credential secret, so a key derived from it is
+invisible to the relay. What the mode does not cover: the request metadata (node
+id, operation, scope, path, offset, length, request id) and both proof headers
+still travel in clear, a compromised Node holds its own key, and this is not a
+replacement for TLS.
+
+The sealed blob is `magic(4) || nonce(12) || ciphertext+tag`, where the magic is
+`CNE1`, the nonce is fresh and random per message, and the AEAD is AES-256-GCM
+with the node id, the key id and the request id as associated data. It travels
+inside the response `data` as one field:
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "encrypted": "base64url..."
+  },
+  "request_id": "req_8bdc0bc0b71db9b534806132fa68408b",
+  "timestamp": 1762732800000
+}
+```
+
+An encrypted answer always uses the JSON envelope, never the raw byte stream, so
+the Server's content validation is untouched. The key is HKDF-SHA256 over the
+credential secret, with the node id as the salt and a fixed domain-separation
+string plus the key id as the info, so a proof for another node cannot decrypt.
+
+A mismatch in either direction is a refusal rather than a fallback: a caller that
+asked for encryption and received a plaintext payload refuses, and a caller that
+did not ask and received a sealed payload refuses. A wrong key fails the GCM
+authentication and is reported as a refusal, never as data.
+
 
 ## Error codes
 
@@ -670,6 +712,7 @@ connector-server cli --server https://cloud.example:8443 \
 | `--json` | none | no | Print the whole response envelope instead of the payload |
 | `-o`, `--output` | none | no | Write the result to `-` (stdout) or to a local file path |
 | `--force` | none | no | Allow `-o` to replace an existing destination file |
+| `--encrypt` | `CONNECTOR_CLI_ENCRYPT` | no | Ask the Node to seal the response payload with the node credential |
 
 ### How a caller learns a scope name
 

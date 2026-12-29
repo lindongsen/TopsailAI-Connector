@@ -36,6 +36,7 @@ const (
 	EnvRequestID        = "CONNECTOR_CLI_REQUEST_ID"
 	EnvOutput           = "CONNECTOR_CLI_OUTPUT"
 	EnvForce            = "CONNECTOR_CLI_FORCE"
+	EnvEncrypt          = "CONNECTOR_CLI_ENCRYPT"
 	EnvJSON             = "CONNECTOR_CLI_JSON"
 	EnvEnvFile          = "CONNECTOR_CLI_ENV_FILE"
 )
@@ -234,6 +235,7 @@ type cliFlags struct {
 	jsonOutput       *bool
 	output           *string
 	force            *bool
+	encrypt          *bool
 	argv             *argvFlag
 }
 
@@ -264,6 +266,7 @@ func newCLIFlags() *cliFlags {
 	registered.output = set.String("o", "", "local destination for the result, or - for stdout")
 	set.StringVar(registered.output, "output", "", "local destination for the result, or - for stdout")
 	registered.force = set.Bool("force", false, "replace an existing destination file")
+	registered.encrypt = set.Bool("encrypt", false, "ask the Node to seal the response payload with the node credential")
 	// --arg is repeatable and each occurrence is one element of the command line, so
 	// the caller never has to learn a quoting grammar. It is registered through a
 	// flag.Value because the flag package has no slice type of its own.
@@ -306,6 +309,7 @@ func parseArguments(arguments []string, lookup func(string) string) (Options, bo
 	jsonOutput := parsed.jsonOutput
 	output := parsed.output
 	force := parsed.force
+	encrypt := parsed.encrypt
 	argv := []string(*parsed.argv)
 
 	// Visit reports only the flags actually written, which is the distinction the
@@ -348,6 +352,10 @@ func parseArguments(arguments []string, lookup func(string) string) (Options, bo
 	if err != nil {
 		return Options{}, false, err
 	}
+	encryptValue, err := firstBool(*encrypt, given["encrypt"], lookup(EnvEncrypt), EnvEncrypt)
+	if err != nil {
+		return Options{}, false, err
+	}
 	jsonValue, err := firstBool(*jsonOutput, given["json"], lookup(EnvJSON), EnvJSON)
 	if err != nil {
 		return Options{}, false, err
@@ -364,6 +372,7 @@ func parseArguments(arguments []string, lookup func(string) string) (Options, bo
 		RequestID: firstNonEmpty(*requestID, lookup(EnvRequestID)),
 		Output:    firstNonEmpty(*output, lookup(EnvOutput)),
 		Force:     forceValue,
+		Encrypt:   encryptValue,
 		Argv:      argv,
 	}
 

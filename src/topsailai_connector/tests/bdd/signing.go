@@ -74,6 +74,7 @@ func signRequest(t *testing.T, request protocol.Request, credential security.Cre
 		request.RequestID,
 		timestamp,
 		nonce,
+		request.Encrypt,
 	)
 	request.NodeAuth = security.Proof{
 		Scheme:      security.SchemeNode,
