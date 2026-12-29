@@ -823,6 +823,70 @@ A graceful shutdown closes the channel. Send `SIGINT` or `SIGTERM`.
   POSIX. A junction pointing at the Node's own config directory is refused for
   `read`, `list` and `stat`, and it does not appear in its parent's listing.
 
+### Running it in the background
+
+A console window you close is a Node that stops. To keep the Node running with no
+window, through a logout and through a reboot, put `run-node-background.ps1` in
+the same folder as the executable and run one command from PowerShell opened as
+Administrator:
+
+```
+powershell -ExecutionPolicy Bypass -File run-node-background.ps1 -Action install -Executable C:\connector\connector-node.exe
+```
+
+This is for the single executable that carries its configuration inside it. A zip
+bundle needs environment variables that the start script sets, so a bundle is
+started with `start.ps1` instead.
+
+It prints what it registered and what it started:
+
+```
+run-node-background: registered task TopsailAI-Connector-Node as CurrentUser
+run-node-background: executable C:\connector\connector-node.exe
+run-node-background: launcher   C:\connector\logs\run-node-background.cmd
+run-node-background: log        C:\connector\logs\connector-node.log
+run-node-background: task      TopsailAI-Connector-Node
+run-node-background: state     Running
+run-node-background: last run  12/29/2026 10:14:03 result 267009
+run-node-background: next run  12/29/2026 00:00:00
+run-node-background: process   PID 4312 started 12/29/2026 10:14:03
+```
+
+`state Running` with a `process PID` line is the Node being up. `process not
+running` with `state Running` means the task started and the process is gone; read
+the log for the reason.
+
+The other actions, none of which need Administrator except `uninstall`:
+
+| Command | What it does |
+|---|---|
+| `-Action status` | Prints the task state, the last result and the running process id |
+| `-Action start` | Starts the Node. Refused while a process is already running |
+| `-Action stop` | Stops the task and the process it left behind, printing each id first |
+| `-Action restart` | Stops and starts |
+| `-Action rotate` | Rolls the log over by hand when it grew past the size bound |
+| `-Action uninstall` | Removes the task and the generated launcher, and keeps the logs |
+
+The log is `connector-node.log` in a `logs` folder beside the executable. It is
+rolled over at every start once it reached 100 MB, and archived logs older than 10
+files or 30 days are removed, with every removal printed. One long run writes one
+file that grows for as long as that run lasts, because the Node does not rotate its
+own log; `-Action rotate` bounds it by hand.
+
+Two things this shape does not give you:
+
+- **No interactive console.** The console appears only when the Node is started in
+  a window. A background Node cannot be asked to change its address or revoke a
+  caller; that needs a window or a new build.
+- **No graceful stop.** Stopping ends the process rather than letting it close the
+  channel. The Server sees the connection drop and the Node reconnects on the next
+  start, so the cost is a short gap.
+
+A build with the identity compiled in keeps the same node id and the same
+credential across restarts, so a restart does not change what your CLI addresses.
+A build without one generates a new node id on every start, so after a restart you
+must read the new one from the log.
+
 ## Moving the Node to a new node id
 
 ```

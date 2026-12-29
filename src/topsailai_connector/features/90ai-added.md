@@ -253,3 +253,31 @@ through a root handle that refuses any resolution that leaves the root. Only
 regular files are served; a directory is refused with 404 and never listed,
 because a listing would disclose every file in the folder. The content is
 streamed, so the Server's memory does not depend on the size of what it serves.
+
+## Running the Node in the background on Windows
+
+`packaging/run-node-background.ps1` registers the Node executable with the Windows
+Task Scheduler so it runs with no window, survives logout and reboot, and is
+restarted after a crash. It is the only background-run support in the repository:
+the binary itself has no service mode and no daemon flag, and the Node is a
+console program that dies with the window that started it.
+
+The script installs, uninstalls, reports status, starts, stops, restarts and
+rotates. Install needs an elevated session; the rest do not. The task starts at
+boot rather than at logon, runs as the installing account without storing a
+password, has no execution time limit, and restarts up to three times, one minute
+apart, after a failure.
+
+The Node writes every log line to standard error and writes no log file, so the
+generated launcher redirects it into `logs\connector-node.log` beside the
+executable. The log is rolled over at every start once it reached a size bound
+(default 100 MB) and archived logs past a count bound (default 10) or an age bound
+(default 30 days) are removed, with every removal printed. One long run still
+writes one growing file, because the binary does not rotate its own log; the
+`rotate` action bounds it by hand.
+
+Two consequences are stated rather than hidden. A background process has no
+terminal, so the interactive console does not attach and the address cannot be
+changed or a caller revoked while the Node runs in the background. And the stop is
+not graceful: the process ends rather than closing the channel, so the Server sees
+a dropped connection and the Node reconnects on the next start.

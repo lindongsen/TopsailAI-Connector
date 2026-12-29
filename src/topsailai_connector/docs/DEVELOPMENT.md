@@ -245,6 +245,55 @@ themselves or reload the policy; it carries the node id and one node credential
 rather than the server-wide tunnel token, so a leak exposes one node. See
 `packaging/bundle-README.md` for what the recipient does with a zip.
 
+## Run the Node in the background on Windows
+
+The Node is a console program. Started by hand it owns a console window and dies
+when that window closes or the session ends. `packaging/run-node-background.ps1`
+registers the same executable with the Windows Task Scheduler, so it runs with no
+window, survives logout and reboot, and is restarted after a crash.
+
+The script is the only thing needed on the Windows machine: copy the executable
+and the script to the same folder, then run one command from an elevated
+PowerShell.
+
+```
+powershell -ExecutionPolicy Bypass -File run-node-background.ps1 -Action install -Executable C:\connector\connector-node.exe
+```
+
+Install registers a task named `TopsailAI-Connector-Node`, writes a generated
+launcher beside the executable, and starts the Node once. The other actions are
+`status`, `start`, `stop`, `restart`, `rotate` and `uninstall`; `status`, `start`,
+`stop` and `rotate` do not need an elevated session.
+
+The log is `connector-node.log` in a `logs` folder beside the executable, or in
+the folder `-LogDir` names. The Node writes to standard error and writes no log
+file of its own, so the launcher redirects it. The log is rolled over at every
+start when it reached `-MaxLogSizeMB` (default 100) and archived logs past
+`-MaxLogBackups` (default 10) or `-MaxLogAgeDays` (default 30) are removed, with
+every removal printed. One long run writes one file that grows for as long as that
+run lasts, because the binary does not rotate its own log; `-Action rotate` bounds
+it by hand.
+
+The task runs as the installing account without storing a password. `-RunAs
+System` runs it as the local machine account instead, which reads every file on
+the machine and is a wider grant than the installer intended; use it only when the
+Node must read a folder the installing account cannot.
+
+A stateless build keeps the same node id and the same credential across restarts,
+because both are compiled in as seeds, so a restart does not change what the CLI
+addresses. A build without an embedded identity generates a new one on every
+start, so a supervised restart changes the address the CLI must use.
+
+The interactive console is not available in this shape: it attaches only when
+standard output is a terminal, and a background process has none. Changing the
+address or revoking a caller means editing the environment or rebuilding.
+
+Install records the executable path in `%ProgramData%\topsailai-connector\node-executable.txt`,
+so `status`, `stop` and `rotate` find the installation without being told where it
+is. The generated launcher calls back into the script by its absolute path, so
+keep the script where it was when install ran; moving it means running install
+again.
+
 ## Container deployment
 
 `docker/Dockerfile` and `docker/docker-compose.yaml` deploy the server as a
