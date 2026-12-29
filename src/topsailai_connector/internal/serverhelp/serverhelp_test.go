@@ -103,6 +103,7 @@ func TestMainHelpStatesThatAPathMustBeAbsolute(t *testing.T) {
 		"CONNECTOR_SERVER_CLIENT_CREDENTIALS_FILE",
 		"CONNECTOR_SERVER_TLS_CERT",
 		"CONNECTOR_SERVER_TLS_KEY",
+		"CONNECTOR_SERVER_DOWNLOAD_DIR",
 	}
 
 	for _, name := range absolute {

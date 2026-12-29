@@ -177,6 +177,7 @@ not: those variables are named but read by nothing, and the section says so.
 | `CONNECTOR_SERVER_MAX_IN_FLIGHT_PER_NODE` | `4` | How many requests one Node may have in flight at once. At least 1 |
 | `CONNECTOR_SERVER_MAX_IN_FLIGHT` | `64` | How many requests the whole Server may have in flight at once. At least 1 |
 | `CONNECTOR_SERVER_ADMISSION_WAIT_MS` | `200` | How long a request may wait for a slot before it is refused with `overloaded`. Zero or more, at most 5000 |
+| `CONNECTOR_SERVER_DOWNLOAD_DIR` | none | Directory whose files the Server serves for download on the same listener, under `/downloads/{name}`. Unset means the download surface does not exist. A value that is set must be an absolute path to an existing directory; a relative path is refused. The surface carries no authentication, so put nothing in the folder that must not be readable by anyone who can reach the port |
 
 The three in-flight limits answer three different questions, and one limit cannot
 answer all of them. A Server-wide bound alone stops unbounded growth but lets one

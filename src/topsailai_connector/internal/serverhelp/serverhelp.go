@@ -146,6 +146,16 @@ ENVIRONMENT
         Default 200. Zero or more, at most 5000. Zero is a meaningful setting, not
         "unset": it refuses immediately rather than waiting.
 
+    CONNECTOR_SERVER_DOWNLOAD_DIR
+        Directory whose files the Server serves for download on the same listener,
+        under /downloads/{name}. Unset means the download surface does not exist and
+        every request under the prefix is refused. A value that is set must be an
+        absolute path to an existing directory; a relative path is refused, because
+        it would resolve differently depending on the directory the Server was
+        started from. The surface carries no authentication: it serves a folder the
+        operator filled, so put nothing in it that must not be readable by anyone
+        who can reach the port.
+
   The three in-flight limits answer three different questions. A Server-wide bound
   alone stops unbounded growth but lets one caller occupy every slot. A per-caller
   bound alone lets many callers aimed at one Node saturate that Node. The per-Node
@@ -286,6 +296,7 @@ ENVIRONMENT
   CONNECTOR_SERVER_MAX_IN_FLIGHT_PER_NODE        default: 4
   CONNECTOR_SERVER_MAX_IN_FLIGHT                 default: 64
   CONNECTOR_SERVER_ADMISSION_WAIT_MS             default: 200
+  CONNECTOR_SERVER_DOWNLOAD_DIR                  default: unset (surface disabled)
 
 EXIT STATUS
   0   The Server stopped after a signal.

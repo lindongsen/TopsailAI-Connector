@@ -35,11 +35,17 @@ services:
       # the env file. It must match the published port below.
       CONNECTOR_SERVER_LISTEN: "0.0.0.0:8443"
     ports:
-      # One listener serves both surfaces: the channel at /channel and the CLI API
-      # at /v1/. Publishing one port is the whole point of the single-listener
-      # design, and a second mapping would suggest an isolation that does not
-      # exist.
+      # One listener serves every surface: the channel at /channel, the CLI API
+      # at /v1/ and the download surface at /downloads/. Publishing one port is
+      # the whole point of the single-listener design, and a second mapping would
+      # suggest an isolation that does not exist.
       - "${PUBLISH_PORT:-8743}:8443"
+    # To serve files for download, set CONNECTOR_SERVER_DOWNLOAD_DIR in the env
+    # file and mount the folder here. The root filesystem is read-only, so the
+    # folder must come from a mount; the Server only reads it, so a read-only
+    # mount is enough.
+    # volumes:
+    #   - ./downloads:/downloads:ro
     read_only: true
     tmpfs:
       - /tmp

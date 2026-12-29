@@ -273,7 +273,7 @@ through the compose file, so a committed compose file cannot leak one.
 | Skill | Audience | Answers |
 |---|---|---|
 | `skills/connector-client/` | The person calling a node | The `cli` command, its flags, the three read operations, every error code |
-| `skills/connector-server-operations/` | The server operator | Deploy, configure, expose the two surfaces differently, rotate a credential, troubleshoot |
+| `skills/connector-server-operations/` | The server operator | Deploy, configure, expose the three surfaces differently, serve a file for download, rotate a credential, troubleshoot |
 | `skills/connector-node-setup/` | The person running a node | First-run order, the policy file, scope path rules, start, add and remove a credential |
 
 The server has two skills rather than one because the two audiences are different

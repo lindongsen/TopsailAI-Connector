@@ -47,6 +47,7 @@ type Listener struct {
 	config      Config
 	registry    *Registry
 	handler     *Handler
+	downloads   *DownloadHandler
 	logger      *slog.Logger
 	upgrader    websocket.Upgrader
 	generations atomic.Uint64
@@ -98,6 +99,16 @@ func NewListener(config Config, registry *Registry, logger *slog.Logger) (*Liste
 	}
 	listener.handler = handler
 
+	// The download surface is opened here rather than passed in, for the same
+	// reason the handler is: the three surfaces must be wired to one listener.
+	// An empty directory yields a nil handler, which is the "not configured"
+	// state, and nothing is registered for the prefix in that case.
+	downloads, err := NewDownloadHandler(config.DownloadDir, logger)
+	if err != nil {
+		return nil, err
+	}
+	listener.downloads = downloads
+
 	return listener, nil
 }
 
@@ -120,15 +131,23 @@ func (l *Listener) Forward(ctx context.Context, nodeID string, request protocol.
 	return forwarder.Forward(ctx, nodeID, request)
 }
 
-// Handler returns the HTTP handler serving both surfaces.
+// Handler returns the HTTP handler serving every surface.
 //
 // It is exposed so a test can drive the surfaces without binding a port, and so a
 // deployment that terminates TLS in front of the Server can mount the same handler
 // in its own server.
+//
+// The download surface is registered only when a directory is configured. An
+// unconfigured Server therefore does not merely refuse the prefix, it does not
+// route to it at all, so a request under the prefix is answered by the default
+// handler with the same 404 a request for any unknown path receives.
 func (l *Listener) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(ChannelPath, l.serveChannel)
 	mux.Handle(OperationPathPrefix, l.handler)
+	if l.downloads.Enabled() {
+		mux.Handle(DownloadPathPrefix, l.downloads)
+	}
 	return mux
 }
 
@@ -175,11 +194,20 @@ func (l *Listener) Serve(ctx context.Context) error {
 	l.server = server
 	l.mutex.Unlock()
 
+	// The download prefix is reported as <none> when the surface is not
+	// configured, so an operator reading the startup line can tell whether the
+	// Server serves downloads without probing a URL.
+	downloadPrefix := "<none>"
+	if l.downloads.Enabled() {
+		downloadPrefix = DownloadPathPrefix
+	}
+
 	l.logger.Info("server listening",
 		"listen", listener.Addr().String(),
 		"tls", l.config.TLSEnabled(),
 		"channel_path", ChannelPath,
 		"operation_path_prefix", OperationPathPrefix,
+		"download_path_prefix", downloadPrefix,
 	)
 
 	serveErr := make(chan error, 1)

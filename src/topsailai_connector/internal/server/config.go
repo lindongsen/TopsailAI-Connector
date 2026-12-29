@@ -85,6 +85,10 @@ type Config struct {
 	// AdmissionWait is how long a request may wait for a slot before it is
 	// refused with overloaded. Zero means the default.
 	AdmissionWait time.Duration
+	// DownloadDir is the directory whose files the Server serves for download
+	// on the same listener. Empty means the download surface does not exist,
+	// and every request under the download prefix is refused.
+	DownloadDir string
 }
 
 // LoadConfig builds a Config from a lookup function.
@@ -156,6 +160,11 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
+	downloadDir, err := resolveDownloadDir(lookup("CONNECTOR_SERVER_DOWNLOAD_DIR"))
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		Listen:               listen,
 		TLSCert:              certPath,
@@ -169,7 +178,38 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		MaxInFlightPerNode:   perNode,
 		MaxInFlight:          total,
 		AdmissionWait:        wait,
+		DownloadDir:          downloadDir,
 	}, nil
+}
+
+// resolveDownloadDir validates the download directory.
+//
+// An empty value is accepted and means the download surface does not exist. That
+// is the default, and it is the safe default: a Server that served a directory
+// nobody named would be serving a directory the operator never chose.
+//
+// A value that is set must be an absolute path to an existing directory. A
+// relative path is refused for the same reason every other path variable is
+// refused: it resolves differently per launch, so the same Server would serve a
+// different folder depending on the directory it was started from. A path that
+// does not exist is refused rather than created, because a Server that created
+// its own download directory would be creating a world-readable folder on a
+// machine the operator may not have intended it to write to.
+func resolveDownloadDir(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(value) {
+		return "", fmt.Errorf("CONNECTOR_SERVER_DOWNLOAD_DIR %q is relative; a relative path resolves differently per launch", value)
+	}
+	info, err := os.Stat(value)
+	if err != nil {
+		return "", fmt.Errorf("stat CONNECTOR_SERVER_DOWNLOAD_DIR %q: %w", value, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("CONNECTOR_SERVER_DOWNLOAD_DIR %q is not a directory", value)
+	}
+	return value, nil
 }
 
 // resolveAdmissionLimit parses one admission limit, applying the default when the
@@ -388,8 +428,12 @@ func (c Config) Redacted() string {
 			keyIDs = "<empty>"
 		}
 	}
-	return fmt.Sprintf("listen=%s tls=%t tunnel_token=%s client_key_ids=%s replay_window=%s replay_capacity=%d request_timeout=%s",
-		c.Listen, c.TLSEnabled(), c.TunnelToken.Redacted(), keyIDs, c.ReplayWindow, c.ReplayCapacity, c.RequestTimeout)
+	downloadDir := "<none>"
+	if c.DownloadDir != "" {
+		downloadDir = c.DownloadDir
+	}
+	return fmt.Sprintf("listen=%s tls=%t tunnel_token=%s client_key_ids=%s replay_window=%s replay_capacity=%d request_timeout=%s download_dir=%s",
+		c.Listen, c.TLSEnabled(), c.TunnelToken.Redacted(), keyIDs, c.ReplayWindow, c.ReplayCapacity, c.RequestTimeout, downloadDir)
 }
 
 // String renders the configuration with every secret redacted, so a Config that

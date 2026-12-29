@@ -221,3 +221,35 @@ and a secret typed at a terminal is a secret in a scrollback buffer. The drop si
 carries a reason, so a repoint logs `reason="the server address changed"` and an
 identity change logs `reason="the node id changed"`; reporting one as the other
 would send an operator looking for a change that never happened.
+## A file-download surface on the Server's existing listener
+
+The Server serves files for download from a directory named by
+`CONNECTOR_SERVER_DOWNLOAD_DIR`, under `GET /downloads/{name}`, on the same
+listener and the same port as the channel and the CLI API. It exists so an
+operator can drop a package into a folder on the Server host and hand out a URL,
+without opening a second port and without running a second HTTP server.
+
+The surface is registered only when the variable is set; unset means the prefix
+is not routed at all and a request under it receives the same 404 a request for
+any unknown path receives. A value that is set must be an absolute path to an
+existing directory; a relative path is refused, because it would resolve
+differently depending on the directory the Server was started from.
+
+The surface carries no authentication. The two existing surfaces authenticate
+because each one is a gate on an authority: the channel gates which Node may
+connect, and the CLI API gates which caller may operate a Node. The download
+surface gates nothing. It serves a folder the Server operator filled, and the
+Server holds no policy that could decide who may read it: the policy that
+answers "may this caller read this" lives on a Node, and a download is not a
+Node operation. Requiring a client proof would therefore not add an authority,
+it would add a signing step to a path whose only job is `curl -O`. The exposure
+is bounded by the directory the operator chose, and that is the control: put
+nothing in the folder that must not be readable by anyone who can reach the
+port.
+
+The path is checked twice: the grammar refuses a traversal, an absolute path, a
+backslash and a colon before the filesystem is touched, and the open goes
+through a root handle that refuses any resolution that leaves the root. Only
+regular files are served; a directory is refused with 404 and never listed,
+because a listing would disclose every file in the folder. The content is
+streamed, so the Server's memory does not depend on the size of what it serves.

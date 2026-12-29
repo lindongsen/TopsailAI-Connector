@@ -84,15 +84,16 @@ the signed node proof, where the Node checks it. The two must agree, and the Nod
 is the party that enforces it, because the Node is the only party that knows which
 credential belongs to which identifier.
 
-### One listener, two surfaces
+### One listener, three surfaces
 
-The Server serves the channel and the CLI API from **one** listener, on one port,
-behind one TLS certificate:
+The Server serves the channel, the CLI API and the download surface from **one**
+listener, on one port, behind one TLS certificate:
 
 | Path | Surface | Client |
 |---|---|---|
 | `/channel` | WebSocket, the channel protocol | Node |
 | `/v1/nodes/{node_id}/operations` | HTTP JSON | CLI |
+| `/downloads/{name}` | HTTP file download | Anyone who can reach the port |
 
 One listener is chosen because two would mean two TLS certificates, two firewall
 rules and two reverse-proxy entries for one service, and because the two surfaces
@@ -110,6 +111,58 @@ does not need a second port to express that.
 The path prefix is part of the contract, not an implementation detail: a proxy rule
 that forwards `/v1/` and `/channel` differently depends on it, so changing either
 path is a breaking change to the deployment.
+
+### The download surface
+
+`GET /downloads/{name}` serves one file from the directory named by
+`CONNECTOR_SERVER_DOWNLOAD_DIR`, on the same listener and the same port as the
+channel and the CLI API. It exists so an operator can drop a package into a folder
+on the Server host and hand out a URL, without opening a second port and without
+running a second HTTP server.
+
+```
+GET /downloads/connector-node-windows-amd64.zip
+```
+
+The surface is registered only when `CONNECTOR_SERVER_DOWNLOAD_DIR` is set. When
+it is unset, the prefix is not routed at all and a request under it receives the
+same 404 a request for any unknown path receives.
+
+Rules that hold on this surface:
+
+- **No authentication.** The two existing surfaces authenticate because each one
+  is a gate on an authority: the channel gates which Node may connect, and the
+  CLI API gates which caller may operate a Node. The download surface gates
+  nothing. It serves a folder the Server operator filled, and the Server holds no
+  policy that could decide who may read it: the policy that answers "may this
+  caller read this" lives on a Node, and a download is not a Node operation.
+  Requiring a client proof would therefore not add an authority, it would add a
+  signing step to a path whose only job is `curl -O`. The exposure is bounded by
+  the directory the operator chose, and that is the control: put nothing in the
+  folder that must not be readable by anyone who can reach the port.
+- **No directory listing.** A request for a directory is refused with 404, never
+  listed, because a listing would disclose every file in the folder to anyone who
+  can reach the port.
+- **The path is checked twice.** The grammar refuses a traversal, an absolute
+  path, a backslash and a colon before the filesystem is touched, and the open
+  goes through a root handle that refuses any resolution that leaves the root.
+  Both are needed: the grammar check makes a refusal cheap and keeps the checked
+  name equal to the opened name; the root handle makes the refusal correct when
+  the two could differ, for example through a symlink inside the directory.
+- **Only regular files are served.** A directory, a device file and a fifo are
+  refused with 404.
+- **The content is streamed.** A large package is not read into memory, so the
+  Server's memory does not depend on the size of what it serves.
+- **The response is plain text on refusal.** The surface is not the CLI API, so
+  it does not answer with the JSON envelope: a caller of this surface is a
+  browser or a `curl -O`, and a plain status with a short body is what that
+  caller can act on.
+
+The download prefix is deliberately not under `/v1/`. The `/v1/` prefix is the
+CLI API, which verifies a client proof on every request, and a proxy rule that
+blocks `/v1/` from the internet would therefore block the downloads too. The two
+surfaces have different authentication and different reachability requirements,
+so they have different prefixes.
 
 ### Headers
 

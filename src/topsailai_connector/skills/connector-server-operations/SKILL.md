@@ -1,7 +1,7 @@
 ---
 name: connector-server-operations
-description: Use when an operator needs to deploy, configure, run, monitor, rotate credentials for, package or troubleshoot the TopsailAI Connector Server in the cloud, i.e. when they ask how to start the Server, which environment variables it needs, how to rotate tunnel_token or a client credential, how to expose only the channel and hide the CLI API, how to read its log, why a Node cannot connect, why a caller gets overloaded, how many concurrent requests the Server allows, or how to hand a Node to someone else as a zip that unzips and starts. Covers the Server's configuration surface, its single listener with two surfaces, rotation procedure, admission limits per caller per Node and per process, the make package bundle and the limits that are constants rather than settings.
-version: 1.3.0
+description: Use when an operator needs to deploy, configure, run, monitor, rotate credentials for, package or troubleshoot the TopsailAI Connector Server in the cloud, i.e. when they ask how to start the Server, which environment variables it needs, how to rotate tunnel_token or a client credential, how to expose only the channel and hide the CLI API, how to serve a file for download on the same port, how to read its log, why a Node cannot connect, why a caller gets overloaded, how many concurrent requests the Server allows, or how to hand a Node to someone else as a zip that unzips and starts. Covers the Server's configuration surface, its single listener with three surfaces, rotation procedure, admission limits per caller per Node and per process, the make package bundle and the limits that are constants rather than settings.
+version: 1.4.0
 author: DawsonLin
 license: MIT
 metadata:
@@ -28,8 +28,9 @@ advising anything, because each one is a rule rather than a preference.
 2. **The Server is not the permission authority.** It has no scope list and no
    permission list. A `denied` answer came from the Node. Nothing on the Server can
    be changed to grant access.
-3. **One listener serves two surfaces.** The channel at `/channel` for Nodes, the
-   CLI API at `/v1/` for operators. There is no second port to configure.
+3. **One listener serves three surfaces.** The channel at `/channel` for Nodes, the
+   CLI API at `/v1/` for operators, and the download surface at `/downloads/` for
+   files the operator drops into a folder. There is no second port to configure.
 4. **Secrets are read once at startup.** There is no hot reload and no grace
    period during rotation. Rotation is a coordinated change.
 
@@ -332,6 +333,7 @@ file format is the same one the Node writes, so one implementation defines it.
 | `CONNECTOR_SERVER_MAX_IN_FLIGHT_PER_NODE` | `4` | How many requests one Node may be serving at once. At least 1 |
 | `CONNECTOR_SERVER_MAX_IN_FLIGHT` | `64` | How many requests the whole Server may have running at once. At least 1 |
 | `CONNECTOR_SERVER_ADMISSION_WAIT_MS` | `200` | How long a request may wait for a free slot before it is refused with `overloaded`. `0` refuses immediately. At most `5000` |
+| `CONNECTOR_SERVER_DOWNLOAD_DIR` | none | Directory whose files the Server serves for download on the same listener, under `/downloads/{name}`. Unset means the download surface does not exist. A value that is set must be an absolute path to an existing directory. The surface carries no authentication, so put nothing in the folder that must not be readable by anyone who can reach the port |
 
 The three in-flight limits apply at the same time, and a request must fit all
 three. They cover every forwarded request, not only `file.read`, because every
@@ -402,15 +404,16 @@ secrets out of a unit file that gets copied around. The secrets are still
 environment variables at runtime; the file is how the process manager supplies
 them.
 
-## The two surfaces and how to expose them differently
+## The three surfaces and how to expose them differently
 
 | Path | Surface | Client |
 |---|---|---|
 | `/channel` | WebSocket, the channel protocol | Node |
 | `/v1/nodes/{node_id}/operations` | HTTP JSON | CLI |
+| `/downloads/{name}` | HTTP file download | Anyone who can reach the port |
 
-Both are served from one listener on one port behind one certificate. This is
-deliberate: the two surfaces share the routing registry, so a second port would not
+All three are served from one listener on one port behind one certificate. This is
+deliberate: the channel and the CLI API share the routing registry, so a second port would not
 isolate state, and it would cost a second certificate, a second firewall rule and a
 second proxy entry for one service.
 
@@ -418,6 +421,12 @@ The consequence to state plainly: **the CLI API is reachable by anyone who can
 reach the channel port.** That is acceptable because the API verifies a client proof
 before it looks at the node proof, and because a caller who can reach the port can
 already attempt a `hello`.
+
+The download surface is registered only when `CONNECTOR_SERVER_DOWNLOAD_DIR` is
+set. It carries **no authentication**: it serves a folder the operator filled, and
+the Server holds no policy that could decide who may read it. Put nothing in the
+folder that must not be readable by anyone who can reach the port. A request for a
+directory is refused with 404 and never listed, and only regular files are served.
 
 A deployment that must keep the CLI API unreachable from the internet blocks
 `/v1/` at the reverse proxy. The path prefix is part of the contract, so a proxy
