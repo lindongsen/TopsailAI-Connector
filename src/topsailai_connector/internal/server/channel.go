@@ -341,6 +341,32 @@ func (c *channel) handleContentFrame(data []byte) bool {
 	return true
 }
 
+// The liveness bound of one established channel.
+//
+// They exist because a channel that carries no request carries no traffic at all.
+// A NAT, a container network and a cloud load balancer all drop an idle TCP
+// connection after a few minutes, and neither side learns about it until the next
+// write or read. The measured case was a channel that stayed established for
+// twelve minutes and then ended with `websocket: close 1006 (abnormal closure):
+// unexpected EOF`, which is what a dropped connection looks like from either end.
+//
+// The Server does not send pings of its own: the Node pings every heartbeatInterval
+// and the Server answers with a pong at the transport layer, which extends the read
+// deadline armed here. The bound therefore detects a Node that stopped answering
+// pings without adding a second sender to the protocol.
+const (
+	// heartbeatInterval is how often the Node sends a ping.
+	//
+	// It is well below the shortest idle timeout a deployment is likely to carry,
+	// so an idle channel is never the oldest traffic on the path.
+	heartbeatInterval = 30 * time.Second
+	// pongWait bounds how long the Server waits for the Node to answer a ping.
+	//
+	// It is longer than the heartbeat interval, so a ping that is answered late
+	// is not reported as a dead peer.
+	pongWait = 90 * time.Second
+)
+
 // readLoop reads frames until the connection fails.
 //
 // It owns the read side for the whole life of the connection, because a websocket
@@ -471,11 +497,18 @@ func (l *Listener) acceptChannel(conn *websocket.Conn) {
 		return
 	}
 
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
-		logger.Warn("clearing the handshake deadline failed", "error", err)
+	wait := l.livenessWait
+	if wait <= 0 {
+		wait = pongWait
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(wait)); err != nil {
+		logger.Warn("arming the channel liveness bound failed", "node_id", hello.NodeID, "error", err)
 		_ = conn.Close()
 		return
 	}
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(wait))
+	})
 
 	transport, err := negotiateChannelTransport(hello.FileTransports)
 	if err != nil {

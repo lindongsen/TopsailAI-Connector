@@ -29,6 +29,39 @@ const dialTimeout = 15 * time.Second
 // a handshake may take do not both wait for the other.
 const handshakeTimeout = 10 * time.Second
 
+// The liveness bounds of one established channel.
+//
+// They exist because a channel that carries no request carries no traffic at all.
+// A NAT, a container network and a cloud load balancer all drop an idle TCP
+// connection after a few minutes, and neither side learns about it until the next
+// write or read. The measured case was a channel that stayed established for
+// twelve minutes and then ended with `websocket: close 1006 (abnormal closure):
+// unexpected EOF`, which is what a dropped connection looks like from either end.
+//
+// The two bounds answer different questions and both are needed. The ping keeps an
+// idle channel from being dropped, and the pong deadline detects a peer that is
+// gone without saying so. A ping alone keeps the connection alive but cannot tell
+// the Node that the Server is unreachable; a deadline alone detects the loss but
+// only after the middlebox has already dropped the connection.
+const (
+	// heartbeatInterval is how often the Node sends a heartbeat frame.
+	//
+	// It is well below the shortest idle timeout a deployment is likely to carry,
+	// so an idle channel is never the oldest traffic on the path.
+	heartbeatInterval = 30 * time.Second
+	// pongWait bounds how long the Node waits for the peer to answer a ping.
+	//
+	// It is longer than the heartbeat interval, so a heartbeat that is answered
+	// late is not reported as a dead peer.
+	pongWait = 90 * time.Second
+	// pingWriteTimeout bounds one ping write.
+	//
+	// A ping is a control frame written from its own goroutine, so it needs its
+	// own bound: a write to a peer that stopped reading blocks, and a blocked
+	// writer would stop the liveness check that exists to notice that peer.
+	pingWriteTimeout = 10 * time.Second
+)
+
 // reconnectDelay is how long the Node waits before dialing again.
 //
 // The delay exists so a Server that is down does not turn into a tight loop of
@@ -94,6 +127,23 @@ type Dialer struct {
 	// needed a mutex for.
 	serverURL      string
 	serverURLMutex sync.RWMutex
+	// liveness holds the connection the liveness goroutine writes pings to. It is
+	// nil while no channel is live, and it is replaced by the next handshake, so
+	// the goroutine never pings a connection this dialer has abandoned.
+	//
+	// It is guarded by livenessMutex because the handshake goroutine writes it and
+	// the liveness goroutine reads it. An unsynchronised write there is a data
+	// race the race detector reports, which is the same class of defect
+	// serverURLMutex already guards.
+	liveness      *websocket.Conn
+	livenessMutex sync.Mutex
+
+	// heartbeatWait and livenessWait override the ping interval and the read bound
+	// armed on an established channel. Zero means the package constant. They are
+	// fields rather than constants read so a test can exercise the heartbeat
+	// without waiting thirty seconds; production never sets them.
+	heartbeatWait time.Duration
+	livenessWait  time.Duration
 }
 
 // NewDialer builds a dialer serving one fixed identity.
@@ -172,6 +222,11 @@ func (d *Dialer) Run(ctx context.Context) error {
 	// with the context, so a shutdown leaves nothing behind.
 	changes := make(chan string, 1)
 	go d.watchIdentity(ctx, changes)
+	// The liveness goroutine is started here rather than in the constructor, for the
+	// same reason as the watcher: a dialer that is built and never run must not
+	// leave a goroutine writing pings. It stops with the context, so a shutdown
+	// leaves nothing behind.
+	go d.keepChannelAlive(ctx)
 
 	// The sending end is published so a console can ask for a channel drop after it
 	// replaces the node id in memory. A stateless Node has no identity file, so the
@@ -497,6 +552,11 @@ func (d *Dialer) handshake(conn *websocket.Conn) (protocol.FileTransportVersion,
 	if err := conn.SetWriteDeadline(time.Time{}); err != nil {
 		return "", fmt.Errorf("clear the handshake write deadline: %w", err)
 	}
+
+	// The liveness bound is armed here rather than in the dial loop, because the
+	// handshake is the only moment the connection is known to be alive and the
+	// session is about to start a read that has no deadline of its own.
+	d.armLiveness(conn)
 	return selected, nil
 }
 
@@ -570,4 +630,81 @@ func (d *Dialer) advertisedScopes() []string {
 		scopes = append(scopes, string(name))
 	}
 	return scopes
+}
+
+// armLiveness arms the liveness bound on one established connection.
+//
+// It is called from the handshake, which is the only moment the connection is known
+// to be alive and the session is about to start a read that has no deadline of its
+// own. The bound is a read deadline extended by every pong: a peer that stops
+// answering pings stops extending it, and the read that is already blocked fails
+// with a timeout the dial loop reports and retries.
+//
+// The connection is published to the liveness goroutine here, so the goroutine never
+// pings a connection this dialer has abandoned. A connection that fails to arm is
+// reported and left without a bound, because a channel that cannot be proven alive
+// is still a channel that works until the middlebox drops it.
+func (d *Dialer) armLiveness(conn *websocket.Conn) {
+	if conn == nil {
+		return
+	}
+
+	wait := d.livenessWait
+	if wait <= 0 {
+		wait = pongWait
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(wait)); err != nil {
+		d.logger.Warn("arming the channel liveness bound failed", "error", err)
+		return
+	}
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(wait))
+	})
+
+	d.livenessMutex.Lock()
+	d.liveness = conn
+	d.livenessMutex.Unlock()
+}
+
+// keepChannelAlive writes a ping to the live channel on a fixed interval.
+//
+// The ping is a websocket control frame, not a protocol frame: it needs no
+// correlation id and the peer answers it with a pong at the transport layer, so the
+// session never sees it. The interval is well below the shortest idle timeout a
+// deployment is likely to carry, so an idle channel is never the oldest traffic on
+// the path and a middlebox does not drop it.
+//
+// The goroutine stops with the context, so a shutdown leaves nothing behind. A ping
+// that fails is reported at debug level and the next tick tries again: the failure
+// is the session's to notice, because the read deadline armed with the connection
+// ends the channel when the peer is truly gone.
+func (d *Dialer) keepChannelAlive(ctx context.Context) {
+	interval := d.heartbeatWait
+	if interval <= 0 {
+		interval = heartbeatInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d.livenessMutex.Lock()
+			conn := d.liveness
+			d.livenessMutex.Unlock()
+
+			if conn == nil {
+				continue
+			}
+			if err := conn.SetWriteDeadline(time.Now().Add(pingWriteTimeout)); err != nil {
+				d.logger.Debug("setting the ping write deadline failed", "error", err)
+				continue
+			}
+			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(pingWriteTimeout)); err != nil {
+				d.logger.Debug("writing the channel ping failed", "error", err)
+			}
+		}
+	}
 }

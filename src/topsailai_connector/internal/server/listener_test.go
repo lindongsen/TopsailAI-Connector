@@ -314,6 +314,80 @@ func TestChannelAnswersHeartbeat(t *testing.T) {
 	}
 }
 
+// TestChannelAnswersPingWithPong checks that the Server answers a websocket ping
+// with a pong, because the Node's liveness bound is a read deadline extended by
+// every pong and a Server that did not answer would drop a healthy idle channel.
+//
+// gorilla's ReadMessage consumes control frames internally and never returns them
+// to the caller, so the pong is observed through the client's pong handler rather
+// than as a message.
+func TestChannelAnswersPingWithPong(t *testing.T) {
+	fixture := newListenerFixture(t)
+	conn := fixture.dial(t)
+
+	sendHello(t, conn, validHello("node_0123456789abcdefghijklmnop"))
+	if frame := readFrame(t, conn); frame.Type != protocol.FrameHelloConfirm {
+		t.Fatalf("frame type = %q, want %q", string(frame.Type), string(protocol.FrameHelloConfirm))
+	}
+
+	pong := make(chan struct{}, 1)
+	conn.SetPongHandler(func(string) error {
+		select {
+		case pong <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+
+	// A reader is required for the pong handler to run: gorilla dispatches control
+	// frames from inside the read call.
+	go func() {
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("write ping: %v", err)
+	}
+
+	select {
+	case <-pong:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server did not answer the ping with a pong")
+	}
+}
+
+// TestChannelDropsAnIdleConnection checks that a channel that carries no traffic
+// is dropped once the liveness bound expires, because a middlebox that dropped the
+// connection without saying so must not leave the Server holding a dead channel.
+//
+// The bound is shortened through the listener's test seam rather than waited out:
+// the property is that the read deadline is armed and expires, not that it lasts
+// ninety seconds.
+func TestChannelDropsAnIdleConnection(t *testing.T) {
+	fixture := newListenerFixture(t)
+	fixture.listener.livenessWait = 200 * time.Millisecond
+	conn := fixture.dial(t)
+
+	sendHello(t, conn, validHello("node_0123456789abcdefghijklmnop"))
+	if frame := readFrame(t, conn); frame.Type != protocol.FrameHelloConfirm {
+		t.Fatalf("frame type = %q, want %q", string(frame.Type), string(protocol.FrameHelloConfirm))
+	}
+
+	// The client sends nothing after the handshake, so the Server's read deadline
+	// expires and the channel is unregistered.
+	deadline := time.Now().Add(5 * time.Second)
+	for fixture.registry.Len() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the idle channel was not dropped")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestChannelRefusesSecondHandshake checks that a second hello on an established
 // channel closes it, because a renegotiation this version does not support would
 // leave the Server guessing which hello is authoritative.

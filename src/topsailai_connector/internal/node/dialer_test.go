@@ -740,3 +740,149 @@ func TestSocketFrameConnRefusesNilReceiver(t *testing.T) {
 		t.Fatalf("closing a nil connection returned %v, want nil", err)
 	}
 }
+
+// TestDialerSendsPingHeartbeat checks that an established channel carries a
+// websocket ping on the heartbeat interval, because an idle channel is dropped by
+// a NAT or a load balancer that sees no traffic and the Node then reports a close
+// 1006 it could have prevented.
+func TestDialerSendsPingHeartbeat(t *testing.T) {
+	pings := make(chan struct{}, 1)
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		conn, err := upgrader.Upgrade(writer, request, nil)
+		if err != nil {
+			return
+		}
+		defer func() {
+			_ = conn.Close()
+		}()
+
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		encoded, _ := json.Marshal(confirmFrame())
+		if err := conn.WriteMessage(websocket.TextMessage, encoded); err != nil {
+			return
+		}
+
+		conn.SetPingHandler(func(string) error {
+			select {
+			case pings <- struct{}{}:
+			default:
+			}
+			return nil
+		})
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	config := Config{
+		ServerURL:   "ws" + strings.TrimPrefix(server.URL, "http"),
+		TunnelToken: security.Secret("tunnel-token-value-1234"),
+		ConfigDir:   t.TempDir(),
+	}
+	credentials := nodeTestCredentialSet(t)
+	holder := NewIdentityHolder(dialerTestNodeID, credentials)
+	dispatcher, err := NewDispatcher(nil, holder, security.DefaultReplayWindow, security.DefaultReplayCapacity, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("build dispatcher: %v", err)
+	}
+	dialer, err := NewDialer(config, dialerTestNodeID, credentials, dispatcher, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("build dialer: %v", err)
+	}
+	// The interval is shortened so the test does not wait thirty seconds for the
+	// first ping; the property is that a ping is sent, not how long it takes.
+	dialer.heartbeatWait = 50 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Run starts the liveness goroutine; this test drives one connection directly,
+	// so it starts the same goroutine itself.
+	go dialer.keepChannelAlive(ctx)
+	go func() {
+		_ = dialer.connectOnce(ctx)
+	}()
+
+	select {
+	case <-pings:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the node did not send a websocket ping on the established channel")
+	}
+}
+
+// TestDialerDropsASilentPeer checks that a peer that stops answering pings is
+// detected by the read deadline, because a connection that is gone without a close
+// frame would otherwise leave the Node waiting on a read that never returns.
+func TestDialerDropsASilentPeer(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		conn, err := upgrader.Upgrade(writer, request, nil)
+		if err != nil {
+			return
+		}
+		defer func() {
+			_ = conn.Close()
+		}()
+
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		encoded, _ := json.Marshal(confirmFrame())
+		if err := conn.WriteMessage(websocket.TextMessage, encoded); err != nil {
+			return
+		}
+
+		// A silent peer: the ping is consumed and no pong is written.
+		conn.SetPingHandler(func(string) error { return nil })
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	config := Config{
+		ServerURL:   "ws" + strings.TrimPrefix(server.URL, "http"),
+		TunnelToken: security.Secret("tunnel-token-value-1234"),
+		ConfigDir:   t.TempDir(),
+	}
+	credentials := nodeTestCredentialSet(t)
+	holder := NewIdentityHolder(dialerTestNodeID, credentials)
+	dispatcher, err := NewDispatcher(nil, holder, security.DefaultReplayWindow, security.DefaultReplayCapacity, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("build dispatcher: %v", err)
+	}
+	dialer, err := NewDialer(config, dialerTestNodeID, credentials, dispatcher, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("build dialer: %v", err)
+	}
+	// The bound is shortened so the test does not wait ninety seconds; the property
+	// is that the deadline expires and ends the channel.
+	dialer.heartbeatWait = 50 * time.Millisecond
+	dialer.livenessWait = 200 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- dialer.connectOnce(ctx)
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("connectOnce() = nil, want a deadline failure for a silent peer")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the node did not drop the channel after the peer stopped answering pings")
+	}
+}

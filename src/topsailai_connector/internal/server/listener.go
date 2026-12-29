@@ -52,6 +52,12 @@ type Listener struct {
 	upgrader    websocket.Upgrader
 	generations atomic.Uint64
 
+	// livenessWait overrides the read bound armed on an established channel.
+	// Zero means pongWait. It is a field rather than a constant read so a test
+	// can expire the bound without waiting ninety seconds; production never
+	// sets it.
+	livenessWait time.Duration
+
 	// mutex guards server and listener, which Serve writes and Addr and shutdown
 	// read. Without it a caller that polls Addr while Serve is binding is a data
 	// race, and the race detector reports it as one even though the value read is
