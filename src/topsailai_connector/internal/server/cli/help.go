@@ -30,6 +30,8 @@ func helpText(program string) string {
 SYNOPSIS
   {{program}} [FLAGS] OPERATION
 
+  {{program}} node detail [FLAGS]
+
   {{program}} help [OPERATION]
   {{program}} --help
   {{program}} --version
@@ -78,6 +80,15 @@ OPERATIONS
   file.write is refused by the Node in this version. It is not listed as an
   operation because a help text that offered it would be offering something that
   cannot work.
+
+SUBCOMMANDS
+  node detail   Ask the Server what it knows about one Node.
+                The answer is the information the Node reported when it
+                registered, plus what the Server itself observed. It is
+                answered by the Server from its own registry and never
+                reaches the Node, so only the client credential is needed
+                and no scope, path or node credential applies.
+                Run {{program}} node detail --help for its flags.
 
 FLAGS
   --server URL

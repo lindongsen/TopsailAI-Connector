@@ -74,6 +74,14 @@ func RunAs(program string, arguments []string, lookup func(string) string, stdou
 	if handled, status := handleInformational(program, arguments, stdout, stderr); handled {
 		return status
 	}
+	// The `node detail` subcommand is dispatched before the operation arguments are
+	// parsed, because the operation parser requires a node credential, a scope and a
+	// path, and a detail query has none of those. Parsing first would make `node
+	// detail` fail on a missing scope, which is the one case where the caller has not
+	// yet learned what to supply.
+	if isNodeDetailCommand(arguments) {
+		return runNodeDetail(program, arguments, lookup, stdout, stderr)
+	}
 
 	options, jsonOutput, err := parseArguments(arguments, lookup)
 	if err != nil {

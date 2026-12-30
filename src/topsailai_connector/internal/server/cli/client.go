@@ -578,3 +578,157 @@ func decodeEnvelope(body io.Reader, limit int64) (Envelope, error) {
 	}
 	return *envelope, nil
 }
+
+// NodeDetail is the answer to a node detail query.
+//
+// It is declared here rather than imported from the Server package for the same
+// reason Envelope is: the CLI depends on the wire contract, not on the Server's
+// internals. A CLI that imported the Server's own type would compile against a
+// change that breaks the contract, which is exactly the change a separate
+// declaration catches.
+//
+// The fields are the ones the Node reported when it registered, plus what the
+// Server itself observed. It holds no scope path, no credential and no token,
+// because the Server holds none of those.
+type NodeDetail struct {
+	NodeID         string   `json:"node_id"`
+	Hash           string   `json:"hash,omitempty"`
+	Hostname       string   `json:"hostname,omitempty"`
+	Address        string   `json:"address,omitempty"`
+	StartedAtMS    int64    `json:"started_at_ms"`
+	HostnameSource string   `json:"hostname_source,omitempty"`
+	AddressSource  string   `json:"address_source,omitempty"`
+	Generation     uint64   `json:"generation"`
+	ConnectedSince int64    `json:"connected_since_ms"`
+	Operations     []string `json:"operations,omitempty"`
+	Scopes         []string `json:"scopes,omitempty"`
+}
+
+// detailRequest builds the signed GET that asks the Server for one node's detail.
+//
+// The request carries no body and no node proof, because the Server answers the
+// query from its own registry and asks no Node anything. The client proof is
+// therefore the only proof, and it is built over the same canonical form the
+// Server reproduces: the method, the exact request target, the absence of a body,
+// and the absence of a node proof header.
+//
+// A body digest is only computed when a body is present. Signing an empty body as
+// if it were present would produce a canonical form the Server does not reproduce,
+// and every detail query would fail with "signature does not verify".
+func (c *Client) detailRequest(credential security.Credential, serverURL, nodeID, requestID string) (*http.Request, error) {
+	if err := security.ValidateKeyID(credential.KeyID); err != nil {
+		return nil, fmt.Errorf("%w: client credential: %v", ErrUsage, err)
+	}
+	if err := security.ValidateCredentialSecret(credential.Secret); err != nil {
+		return nil, fmt.Errorf("%w: client credential: %v", ErrUsage, err)
+	}
+	if err := security.ValidateNodeID(nodeID); err != nil {
+		return nil, fmt.Errorf("%w: --node-id %v", ErrUsage, err)
+	}
+	if err := security.ValidateRequestID(requestID); err != nil {
+		return nil, fmt.Errorf("%w: --request-id %v", ErrUsage, err)
+	}
+
+	url, err := detailURL(serverURL, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+
+	nowMS := c.now().UnixMilli()
+	clientNonce, err := security.NewNonce()
+	if err != nil {
+		return nil, err
+	}
+	clientProof := security.Proof{
+		Scheme:      security.SchemeClient,
+		Version:     security.ProofVersion,
+		KeyID:       credential.KeyID,
+		TimestampMS: nowMS,
+		Nonce:       clientNonce,
+	}
+	clientCanonical := security.CanonicalClientRequest(
+		http.MethodGet,
+		requestTarget(url),
+		security.BodyDigest(nil, false),
+		security.BytesDigest(nil),
+		requestID,
+		clientProof.TimestampMS,
+		clientProof.Nonce,
+	)
+	clientProof.Signature = security.Sign(credential.Secret, clientCanonical)
+
+	request, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	request.Header.Set(security.ClientAuthHeader, security.FormatProof(clientProof))
+	request.Header.Set(security.RequestIDHeader, requestID)
+	return request, nil
+}
+
+// detailURL builds the detail URL for one node id.
+//
+// The node id is validated before it is placed in the path, so a value containing
+// a slash or a dot segment cannot address a different endpoint. The Server
+// validates it again; this check exists so a malformed value is reported locally
+// rather than as a routing failure.
+func detailURL(serverURL, nodeID string) (string, error) {
+	if serverURL == "" {
+		return "", errors.New("server URL is empty")
+	}
+	if err := security.ValidateNodeID(nodeID); err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimRight(serverURL, "/")
+	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
+		return "", fmt.Errorf("server URL %q must start with http:// or https://", serverURL)
+	}
+	return trimmed + "/v1/nodes/" + nodeID + "/detail", nil
+}
+
+// SendNodeDetail asks the Server for one node's detail.
+//
+// The credential is validated before the request is built, so a malformed
+// credential is reported as a usage error and nothing is sent. Only the client
+// proof is built, because the Server answers from its own registry and no Node is
+// asked anything.
+//
+// A refusal still arrives as the envelope, so the caller can tell "the node is
+// offline" from "the credential was rejected" without parsing a status code.
+func (c *Client) SendNodeDetail(credential security.Credential, serverURL, nodeID, requestID string) (Envelope, error) {
+	if requestID == "" {
+		generated, err := security.NewRequestID()
+		if err != nil {
+			return Envelope{}, err
+		}
+		requestID = generated
+	}
+
+	request, err := c.detailRequest(credential, serverURL, nodeID, requestID)
+	if err != nil {
+		return Envelope{}, err
+	}
+
+	response, err := c.transport().Do(request)
+	if err != nil {
+		return Envelope{}, fmt.Errorf("call server: %w", err)
+	}
+	defer response.Body.Close()
+
+	return decodeEnvelope(response.Body, c.limit())
+}
+
+// DecodeNodeDetail decodes the payload of a detail envelope.
+//
+// It is a separate function from SendNodeDetail so a caller that wants the raw
+// envelope can still reach the payload, and so the decoding rule is stated once.
+func DecodeNodeDetail(envelope Envelope) (NodeDetail, error) {
+	if len(envelope.Data) == 0 {
+		return NodeDetail{}, errors.New("detail envelope carries no payload")
+	}
+	var detail NodeDetail
+	if err := json.Unmarshal(envelope.Data, &detail); err != nil {
+		return NodeDetail{}, fmt.Errorf("decode node detail: %w", err)
+	}
+	return detail, nil
+}
