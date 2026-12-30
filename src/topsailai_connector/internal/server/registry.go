@@ -23,6 +23,21 @@ type Channel interface {
 	Close() error
 }
 
+// DetailChannel is a Channel that can also report what the Node told the Server
+// about itself when it registered.
+//
+// The detail is a separate interface rather than a method on Channel because the
+// registry must keep working for a connection that reports nothing: a Node built
+// before the registration field existed is a working Node, and making the detail
+// mandatory would refuse it. A caller that holds a Channel without the detail
+// simply reports the node id and no hash.
+type DetailChannel interface {
+	Channel
+	// Detail returns the identity the Node reported in hello. The returned value
+	// is a copy, so a caller cannot mutate the state a live connection keeps.
+	Detail() security.NodeRegistration
+}
+
 // Registration is the handle a connection keeps so it can later remove exactly
 // its own entry.
 //
@@ -40,7 +55,40 @@ func (r Registration) NodeID() string {
 	return r.nodeID
 }
 
-// Registry maps a node id to its live connection.
+// NodeDetail is what the Server knows about one live Node.
+//
+// It is the answer to "what is this node", assembled from the hello frame the Node
+// sent and the generation the registry assigned. It carries no scope path, no
+// credential and no token, because the Server holds none of those and a detail
+// answer must not become a way to read a secret out of the Server.
+type NodeDetail struct {
+	// NodeID is the address the Node generated for itself.
+	NodeID string `json:"node_id"`
+	// Hash is the derived identity, empty when the Node reported none.
+	Hash string `json:"hash,omitempty"`
+	// Hostname is the machine name the Node tried to read, empty when the read
+	// failed.
+	Hostname string `json:"hostname,omitempty"`
+	// Address is the address the Node tried to read, empty when the read failed.
+	Address string `json:"address,omitempty"`
+	// StartedAtMS is when the Node's process started.
+	StartedAtMS int64 `json:"started_at_ms"`
+	// HostnameSource and AddressSource say how each value was obtained, so an
+	// operator can tell a value that was read from one that was substituted.
+	HostnameSource string `json:"hostname_source,omitempty"`
+	AddressSource  string `json:"address_source,omitempty"`
+	// Generation is the registry generation that installed this connection.
+	Generation uint64 `json:"generation"`
+	// ConnectedSinceMS is when the Server accepted this connection.
+	ConnectedSinceMS int64 `json:"connected_since_ms"`
+	// Operations and Scopes are what the Node advertised in hello. The scopes are
+	// names only: the Server holds no scope table, so it cannot report a path even
+	// if it wanted to.
+	Operations []string `json:"operations,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
+}
+
+// Registry maps a node identity to its live connection.
 //
 // It is memory only. Persisting it would create a record of which Nodes exist and
 // when they were last seen, which is a privacy decision this design does not
@@ -50,6 +98,11 @@ func (r Registration) NodeID() string {
 // The registry holds no scope table and no permission table. It answers one
 // question, "is there a live connection for this node id", and it cannot answer
 // any other, so a compromised Server cannot use it to widen a caller's authority.
+//
+// The key is the composite identity: a node id, or a node id joined to the derived
+// hash when the Node reported one. Keying by the node id alone would make two
+// machines that carry one package evict each other, because one package installs
+// the same node id on every machine it is copied to.
 type Registry struct {
 	mutex       sync.Mutex
 	entries     map[string]registryEntry
@@ -60,6 +113,8 @@ type Registry struct {
 type registryEntry struct {
 	channel    Channel
 	generation uint64
+	// connectedSinceMS is when the Server accepted this connection.
+	connectedSinceMS int64
 }
 
 // NewRegistry returns an empty registry.
@@ -77,12 +132,14 @@ func NewRegistry() *Registry {
 //
 // A Node that reconnects replaces its entry: one connection serves one Node, so
 // two live connections for one identity would be two answers to one request.
+// "One identity" is the composite key, so two machines that report the same node id
+// and different hashes are two entries and neither replaces the other.
 func (r *Registry) Register(channel Channel) (Registration, Channel, error) {
 	if channel == nil {
 		return Registration{}, nil, fmt.Errorf("channel is nil")
 	}
-	nodeID := channel.NodeID()
-	if err := security.ValidateNodeID(nodeID); err != nil {
+	key, err := identityKeyOf(channel)
+	if err != nil {
 		return Registration{}, nil, err
 	}
 
@@ -93,10 +150,14 @@ func (r *Registry) Register(channel Channel) (Registration, Channel, error) {
 		r.entries = make(map[string]registryEntry)
 	}
 	r.generations++
-	registration := Registration{nodeID: nodeID, generation: r.generations}
+	registration := Registration{nodeID: channel.NodeID(), generation: r.generations}
 
-	previous := r.entries[nodeID]
-	r.entries[nodeID] = registryEntry{channel: channel, generation: registration.generation}
+	previous := r.entries[key]
+	r.entries[key] = registryEntry{
+		channel:          channel,
+		generation:       registration.generation,
+		connectedSinceMS: nowMS(),
+	}
 
 	return registration, previous.channel, nil
 }
@@ -112,27 +173,99 @@ func (r *Registry) Unregister(registration Registration) bool {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
-	entry, present := r.entries[registration.nodeID]
-	if !present || entry.generation != registration.generation {
-		return false
+	for key, entry := range r.entries {
+		if entry.generation != registration.generation {
+			continue
+		}
+		delete(r.entries, key)
+		return true
 	}
-	delete(r.entries, registration.nodeID)
-	return true
+	return false
 }
 
 // Lookup returns the live connection for a node id.
 //
 // The second result is false when no connection is registered, so a caller cannot
 // mistake a nil channel for a live one.
+//
+// A node id resolves to the connection whose key starts with that id and carries no
+// hash, and otherwise to the single connection that reported it. A node id reported
+// by two machines at once is ambiguous, and an ambiguous lookup refuses rather than
+// picking one: forwarding an operation to the wrong machine of a pair is worse than
+// reporting that the caller must name the hash.
 func (r *Registry) Lookup(nodeID string) (Channel, bool) {
-	r.mutex.Lock()
-	defer r.mutex.Unlock()
-
-	entry, present := r.entries[nodeID]
-	if !present {
+	entry, ok := r.lookup(nodeID)
+	if !ok {
 		return nil, false
 	}
 	return entry.channel, true
+}
+
+// Detail returns what the Server knows about one live Node.
+//
+// The second result is false when no connection is registered for the node id, so a
+// caller answers "not found" rather than an empty detail that would read as a Node
+// with nothing to report.
+func (r *Registry) Detail(nodeID string) (NodeDetail, bool) {
+	entry, ok := r.lookup(nodeID)
+	if !ok {
+		return NodeDetail{}, false
+	}
+
+	reported := security.NodeRegistration{NodeID: nodeID}
+	if detail, ok := entry.channel.(DetailChannel); ok {
+		reported = detail.Detail()
+	}
+
+	return NodeDetail{
+		NodeID:           reported.NodeID,
+		Hash:             reported.Hash,
+		Hostname:         reported.Hostname,
+		Address:          reported.Address,
+		StartedAtMS:      reported.StartedAtMS,
+		HostnameSource:   reported.HostnameSource,
+		AddressSource:    reported.AddressSource,
+		Generation:       entry.generation,
+		ConnectedSinceMS: entry.connectedSinceMS,
+	}, true
+}
+
+// lookup finds the entry a node id names.
+//
+// A node id resolves to the connection stored under that id alone, and otherwise to
+// the single connection whose key carries that id plus a hash. A node id reported by
+// two machines at once is ambiguous, and an ambiguous lookup reports nothing rather
+// than picking one: forwarding an operation to the wrong machine of a pair is worse
+// than telling the caller that the id does not name one connection.
+func (r *Registry) lookup(nodeID string) (registryEntry, bool) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+
+	if entry, present := r.entries[nodeID]; present {
+		return entry, true
+	}
+
+	var found registryEntry
+	matches := 0
+	for key, entry := range r.entries {
+		storedNodeID, storedHash := security.SplitIdentityKey(key)
+		if storedNodeID != nodeID {
+			continue
+		}
+		if storedHash == "" {
+			// A node id alone is the exact answer, so it wins over any hashed
+			// entry that happens to share the id.
+			return entry, true
+		}
+		found = entry
+		matches++
+	}
+	if matches == 1 {
+		// Exactly one machine reports this node id, so the id names it. Two
+		// machines reporting one id is ambiguous and resolves to nothing.
+		return found, true
+	}
+	return registryEntry{}, false
 }
 
 // Len reports how many Nodes are connected. It exists for a startup report and a
@@ -161,4 +294,26 @@ func (r *Registry) CloseAll() error {
 		}
 	}
 	return first
+}
+
+// identityKeyOf returns the registry key a connection is stored under.
+//
+// The node id is validated first, so a malformed id is refused before it becomes a
+// key. A connection that reports a detail contributes its hash, which is what makes
+// the key composite.
+func identityKeyOf(channel Channel) (string, error) {
+	nodeID := channel.NodeID()
+	if err := security.ValidateNodeID(nodeID); err != nil {
+		return "", err
+	}
+
+	reported := security.NodeRegistration{NodeID: nodeID}
+	if detail, ok := channel.(DetailChannel); ok {
+		reported = detail.Detail()
+		reported.NodeID = nodeID
+	}
+	if err := reported.Validate(); err != nil {
+		return "", err
+	}
+	return reported.IdentityKey(), nil
 }

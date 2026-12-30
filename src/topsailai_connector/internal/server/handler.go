@@ -196,6 +196,14 @@ type envelope struct {
 //  7. A live connection must exist for the node id.
 //  8. The request is forwarded and the Node's answer is relayed unchanged.
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	// The detail is a sibling of the operation path under the same prefix, so it is
+	// dispatched here rather than registered as a second mux entry. A second entry
+	// would be a second place the prefix is spelled, and the two would drift.
+	if strings.HasSuffix(request.URL.Path, DetailPathSuffix) {
+		h.ServeDetail(writer, request)
+		return
+	}
+
 	requestID := requestIDOf(request)
 
 	if h.registry == nil || h.forwarder == nil {
@@ -393,6 +401,103 @@ func (h *Handler) forward(parent context.Context, nodeID string, request protoco
 		return protocol.Response{}, err
 	}
 	return response, nil
+}
+
+// DetailPathSuffix completes the node detail path.
+//
+// The detail is a sibling of the operation path rather than an operation, because it
+// is answered by the Server from the registry and never reaches a Node. Folding it
+// into the operation vocabulary would make it something a Node's policy has to grant
+// and something the Server would have to forward, and neither is true.
+const DetailPathSuffix = "/detail"
+
+// ServeDetail answers one node detail request.
+//
+// The check order is fixed and each step is a refusal:
+//
+//  0. The handler must be able to answer. A handler built without a registry
+//     refuses instead of panicking, for the same reason the operation path does.
+//  1. The method must be GET. A detail request carries no body and changes nothing,
+//     so a POST would be a write that writes nothing.
+//  2. The path must name a node id, and the id must be well formed. A malformed id
+//     is refused before any proof is verified, so a typo does not become a
+//     credential test.
+//  3. The client proof must verify. The detail is answered from the Server's own
+//     registry, so the caller is authenticated by the client credential alone: there
+//     is no Node proof to carry, because no Node is asked anything.
+//  4. A live connection must exist for the node id.
+//
+// The answer carries what the Node told the Server when it registered and nothing
+// else. It holds no scope path, no credential and no token, because the Server holds
+// none of those and a detail answer must not become a way to read a secret out of
+// the Server.
+func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request) {
+	requestID := requestIDOf(request)
+
+	if h.registry == nil {
+		h.refuse(writer, requestID, protocol.CodeInternal, "handler is not wired to a registry")
+		return
+	}
+
+	if request.Method != http.MethodGet {
+		h.refuse(writer, requestID, protocol.CodeInvalidArgument, "method must be GET")
+		return
+	}
+
+	nodeID, ok := nodeIDFromDetailPath(request.URL.Path)
+	if !ok {
+		h.refuse(writer, requestID, protocol.CodeInvalidArgument, "path must be "+OperationPathPrefix+"{node_id}"+DetailPathSuffix)
+		return
+	}
+	if err := security.ValidateNodeID(nodeID); err != nil {
+		h.refuse(writer, requestID, protocol.CodeInvalidArgument, "node id is malformed")
+		return
+	}
+
+	if _, err := h.verifyClientProof(request, nil, "", requestID); err != nil {
+		h.refuse(writer, requestID, protocol.CodeUnauthenticated, "client proof is missing or does not verify")
+		return
+	}
+
+	detail, ok := h.registry.Detail(nodeID)
+	if !ok {
+		h.refuse(writer, requestID, protocol.CodeNodeOffline, "no live connection for that node id")
+		return
+	}
+
+	payload, err := json.Marshal(detail)
+	if err != nil {
+		h.refuse(writer, requestID, protocol.CodeInternal, "the node detail could not be encoded")
+		return
+	}
+
+	writeJSON(writer, http.StatusOK, envelope{
+		Code:      protocol.CodeSuccess,
+		Message:   "success",
+		Data:      payload,
+		RequestID: requestID,
+		Timestamp: h.now().UnixMilli(),
+	})
+}
+
+// nodeIDFromDetailPath extracts the node id from the detail path.
+//
+// The path is matched exactly rather than by prefix, so a request to
+// /v1/nodes/{id}/detail/extra is refused instead of being treated as a detail
+// request with a suffix nobody defined.
+func nodeIDFromDetailPath(path string) (string, bool) {
+	if !strings.HasPrefix(path, OperationPathPrefix) {
+		return "", false
+	}
+	remainder := strings.TrimPrefix(path, OperationPathPrefix)
+	if !strings.HasSuffix(remainder, DetailPathSuffix) {
+		return "", false
+	}
+	nodeID := strings.TrimSuffix(remainder, DetailPathSuffix)
+	if nodeID == "" || strings.Contains(nodeID, "/") {
+		return "", false
+	}
+	return nodeID, true
 }
 
 // nodeIDFromPath extracts the node id from the operation path.

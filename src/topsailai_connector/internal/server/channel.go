@@ -89,6 +89,10 @@ type channel struct {
 	// An empty value means the original JSON transport, which is what an older
 	// Node that advertised no capability list keeps using.
 	transport protocol.FileTransportVersion
+	// registration is the derived identity the Node reported in hello. It is zero
+	// for a Node that reported none, which is what a Node built before the field
+	// existed does.
+	registration security.NodeRegistration
 }
 
 // newChannel builds a channel over an upgraded connection.
@@ -121,6 +125,26 @@ func (c *channel) usesContentTransport() bool {
 // NodeID returns the identity the Node reported in hello.
 func (c *channel) NodeID() string {
 	return c.nodeID
+}
+
+// setRegistration records the identity the Node reported alongside its node id.
+//
+// It is set once, before the connection is registered, so no lock is needed: the
+// value is written by the goroutine that owns the connection and read by request
+// handlers only after the channel is registered.
+func (c *channel) setRegistration(registration security.NodeRegistration) {
+	c.registration = registration
+}
+
+// Detail returns the identity this connection reported when it registered.
+//
+// The node id is filled in from the connection even when the Node reported no
+// registration block, so a caller always receives an identity that names a live
+// connection rather than an empty one.
+func (c *channel) Detail() security.NodeRegistration {
+	reported := c.registration
+	reported.NodeID = c.nodeID
+	return reported
 }
 
 // Close releases the connection.
@@ -519,6 +543,19 @@ func (l *Listener) acceptChannel(conn *websocket.Conn) {
 
 	live := newChannel(hello.NodeID, conn, logger)
 	live.setTransport(transport)
+	if hello.Registration != nil {
+		// The registration is recorded before the connection is registered, because
+		// the registry keys by the composite identity and needs the hash to build
+		// that key. A hello that carries a malformed registration is refused here
+		// rather than registered under a key nobody can route to.
+		var reported security.NodeRegistration
+		if err := convertNodeRegistration(*hello.Registration, &reported); err != nil {
+			logger.Warn("refusing a hello with a malformed registration", "node_id", hello.NodeID, "error", err)
+			refuseChannel(conn, protocol.CodeInvalidArgument)
+			return
+		}
+		live.setRegistration(reported)
+	}
 	registration, replaced, err := l.registry.Register(live)
 	if err != nil {
 		logger.Warn("refusing a hello with an unusable node id", "node_id", hello.NodeID, "error", err)
