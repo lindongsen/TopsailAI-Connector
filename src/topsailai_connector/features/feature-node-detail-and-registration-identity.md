@@ -45,9 +45,14 @@ takes a SHA-256 hash of those values, and sends the hash together with them in t
   machines evict each other, which is the problem the node id alone had.
 - A Node that reports no hash keys by its node id alone, which is the behaviour
   every Node had before the field existed. An absent hash is never refused.
-- A detail query is answered from the Server's own registry and is never forwarded
-  to a Node. It needs the client proof only, because it asks the Server what the
-  Server already knows.
+- A detail query's registration half is answered from the Server's own registry. The
+  operations and scopes half is the Node's authority, so the Server forwards a
+  `node.detail` question to the Node over the HMAC-authenticated path and merges
+  the answer. The Server stores neither half.
+- Both proofs are required. The client proof authenticates the caller to the
+  Server; the node proof authenticates the forwarded question to the Node. A
+  request with no node proof is refused with `unauthenticated` before anything is
+  forwarded.
 - An unknown node id answers `node_offline`. A malformed node id is refused before
   any proof is checked, so a bad address cannot be used to probe the gate.
 - The detail payload names scope names only. It never carries a scope path, a

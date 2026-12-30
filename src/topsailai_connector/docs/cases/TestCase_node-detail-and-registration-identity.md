@@ -62,24 +62,27 @@ runs.
 
 | ID | Precondition | Action | Expected result | Layer |
 |---|---|---|---|---|
-| TC-NID-32 | A live channel with a registration and a valid client proof | `GET /v1/nodes/{node_id}/detail` | `code` `0`, and `data` holds the registration the Node sent | `internal/server` |
+| TC-NID-32 | A live channel with a registration, a valid client proof and a valid node proof | `GET /v1/nodes/{node_id}/detail` | `code` `0`, and `data` holds the registration the Node sent plus the operations and scopes the Node answered | `internal/server` |
 | TC-NID-33 | A valid node id and no client proof | Send the request | Refused as unauthenticated; the endpoint does not answer an unsigned request | `internal/server` |
 | TC-NID-34 | A valid client proof and a `POST` to the detail path | Send the request | Refused, because the surface is read-only | `internal/server` |
 | TC-NID-35 | An offline node id and a valid client proof | Send the request | `node_offline`, code `1003` | `internal/server` |
 | TC-NID-36 | A malformed node id in the path | Send the request | Refused before the proof is checked, so a bad address cannot probe the gate | `internal/server` |
 | TC-NID-37 | A live channel advertising operations and scopes | Ask for its detail | The answer names the operations and the scope **names** only, and carries no scope path | `internal/server` |
 | TC-NID-38 | Any detail answer | Inspect the payload | It holds no credential, no secret, no proof signature and no token | `internal/server` |
+| TC-NID-55 | A valid client proof and no node proof | Send the request | Refused as unauthenticated before anything is forwarded, because the operations and scopes half is the Node's authority | `internal/server` |
+| TC-NID-56 | A valid client proof and a node proof the Node refuses | Send the request | The Node's refusal is relayed with its code, and no half detail is returned | `internal/server` |
+| TC-NID-57 | A node answer naming a different node id | Merge the answer | Refused, because an answer from another node is not this node's detail | `internal/server` |
 
 ## The CLI command
 
 | ID | Precondition | Action | Expected result | Layer |
 |---|---|---|---|---|
 | TC-NID-39 | `node detail` as the first two arguments | Recognise the command | It is recognised as a detail request | `internal/server/cli` |
-| TC-NID-40 | `--node-id`, `--server`, `--client-credential`, `--request-id` | Parse the arguments | Each value is read into the options | `internal/server/cli` |
+| TC-NID-40 | `--node-id`, `--server`, `--client-credential`, `--node-credential`, `--request-id` | Parse the arguments | Each value is read into the options | `internal/server/cli` |
 | TC-NID-41 | No `--node-id` | Parse the arguments | Refused with a usage message and exit `2` | `internal/server/cli` |
-| TC-NID-42 | `--scope`, `--path`, `--node-credential`, `-o`, `--force` or `--encrypt` | Parse the arguments | Each is refused rather than ignored, because a silently ignored flag is a flag the operator believes worked | `internal/server/cli` |
+| TC-NID-42 | `--scope`, `--path`, `-o`, `--force` or `--encrypt` | Parse the arguments | Each is refused rather than ignored, because a silently ignored flag is a flag the operator believes worked | `internal/server/cli` |
 | TC-NID-43 | A positional argument after the subcommand | Parse the arguments | Refused with a usage message and exit `2` | `internal/server/cli` |
-| TC-NID-44 | A valid credential and node id | Send the request | The request is a `GET` signed with the client proof only, and carries no node proof header | `internal/server/cli` |
+| TC-NID-44 | A valid client credential, node credential and node id | Send the request | The request is a `GET` signed with both the client proof and the node proof for `node.detail` | `internal/server/cli` |
 | TC-NID-45 | A malformed key id or secret | Send the request | Refused as a usage error before any request is made | `internal/server/cli` |
 | TC-NID-46 | A malformed node id | Send the request | Refused as a usage error before any request is made | `internal/server/cli` |
 | TC-NID-47 | A well-formed answer | Decode it | Every field is read, and an absent optional field decodes as empty rather than as an error | `internal/server/cli` |
@@ -90,6 +93,8 @@ runs.
 | TC-NID-52 | `-h` after the subcommand | Run the command | The subcommand help is printed and the exit code is `0` | `internal/server/cli` |
 | TC-NID-53 | Any invocation | Read the help | The help names the environment variables the command reads | `internal/server/cli` |
 | TC-NID-54 | The top-level help | Read it | It names `node detail` among the subcommands | `internal/server/cli` |
+| TC-NID-58 | No `--node-credential` | Parse the arguments | Refused with a usage message naming `--node-credential` and exit `2` | `internal/server/cli` |
+| TC-NID-59 | A malformed node credential | Send the request | Refused as a usage error before any request is made | `internal/server/cli` |
 
 ## What is not covered
 

@@ -53,6 +53,12 @@ field the Server stores.
 **Expected:** No scope name appears. The Server cannot enumerate scopes, so it cannot
 report them to a caller and cannot check a scope itself.
 
+**Qualification (ledger 1043):** the Server still stores no scope list. The Node
+answers a `node.detail` question over the HMAC-authenticated path, and the Server
+relays that answer to the caller without storing it. The scope names therefore
+leave the Node only to an authenticated caller that holds the Node's credential,
+never to the Server's registry.
+
 ### TC-NODE-5: A scope name is matched exactly
 
 **Precondition:** A policy defining `project`.
@@ -366,6 +372,11 @@ receives.
 
 **Expected:** No policy content, no scope list and no permission list appears. The
 Server cannot check a decision it has never seen.
+
+**Qualification (ledger 1043):** the Server still receives no policy content and
+stores no scope list. The Node answers a `node.detail` question over the
+HMAC-authenticated path, and the Server relays that answer to the caller without
+storing it, so the scope names never enter the Server's registry.
 
 ### TC-NODE-40: A Server restart does not change the Node's decision
 

@@ -494,19 +494,27 @@ procedure.
 ### How the operator learns a scope name
 
 Every request carries a scope name, and the name must be one the policy defines.
-There is no API that lists scopes, and that is a decision rather than a gap.
+There is no unauthenticated API that lists scopes, and that is a decision rather
+than a gap.
 
-The Node cannot answer the question. It returns `denied` for a scope the policy
-does not define and for a scope without a grant alike, because an answer that
-distinguished the two would let anyone holding a node credential enumerate the
-scopes on a machine they have no permission on. That is the same scope-name oracle
-the adversarial cases AC-NODE-1, AC-NODE-2 and AC-NODE-3 exist to forbid.
+The Node cannot answer an unauthenticated caller. It returns `denied` for a scope
+the policy does not define and for a scope without a grant alike, because an
+answer that distinguished the two would let anyone holding a node credential
+enumerate the scopes on a machine they have no permission on. That is the same
+scope-name oracle the adversarial cases AC-NODE-1, AC-NODE-2 and AC-NODE-3 exist
+to forbid.
 
 The Server cannot answer it either. It holds no scope list, so any answer it gave
 would be a guess, and storing one to answer it would violate the hard constraint
 that the Node is the only authority for permissions.
 
-The names therefore come from the machine that defines them:
+An authenticated caller that holds the Node's credential can ask the Node over the
+HMAC-authenticated path: the `node.detail` operation answers the operations and
+scope names the Node serves, and the Server relays that answer without storing it.
+The names therefore still come from the machine that defines them, and the Server
+still holds no scope list.
+
+The operator who owns the policy file reads the names locally with:
 
 ```
 connector-node scope list
@@ -1514,7 +1522,7 @@ later change has to argue against it rather than silently reverse it.
 | Who decides whether an operation is permitted? | The Node, on both dimensions | The human stated that all permissions are controlled by the Node, covering the access scope and the concrete read/write/exec permission. The Server holds no scope list and no permission list, so it cannot answer "may this caller do this?" and does not try. A policy change and a new scope are therefore Node-local acts, which is what makes access impossible to widen by editing Server configuration. |
 | May the Server pre-approve a request? | No | The Server's authentication proves only that the caller may use the Server. A request the Server has already authenticated is still unauthenticated as far as the Node is concerned, so there is no approval field and an unknown field is refused rather than ignored. |
 | May a request state its own permission or role? | No | A caller that could state its own permission would be granting itself one. The request carries a scope name and an operation; the permission is derived from the operation and looked up in the Node's policy. |
-| May the Server answer what it knows about a Node? | Yes, from its own registry, and never by asking a Node | The human asked for an interface the CLI can use to read a Node's detail. The Server already holds the `hello` frame, so answering from the registry adds no persistence and no new authority: it reports what a Node chose to publish and nothing it inferred. The endpoint needs the client proof only, because it asks the Server rather than a Node, and it carries scope names only, so it is not a way to read a scope path or a secret out of the Server. |
+| May the Server answer what it knows about a Node? | Yes, from its own registry, and the operations/scopes half is asked of the Node over the HMAC-authenticated path | The human asked for an interface the CLI can use to read a Node's detail, then decided (2026-12-30) that the operations and scopes half must be fetched from the Node over the HMAC-authenticated path rather than stored in the Server registry. The Server still answers the registration half from the `hello` frame it already holds, and forwards a `node.detail` question to the Node for the rest. Both proofs are required: the client proof authenticates the caller to the Server, the node proof authenticates the forwarded question to the Node. The payload carries scope names only, never a scope path, so it is not a way to read a scope path or a secret out of the Server. |
 | Is the derived registration identity a credential? | No | It is derived from a hostname, an address and the process start time, which are facts about a machine rather than secrets. A plain SHA-256 is used rather than an HMAC over a secret, because the value is published and a keyed construction would make it impossible to reproduce from the facts it claims to describe. Its job is to separate two machines that share a node id, not to authenticate one. |
 | Is the registration identity mode on by default? | No | It changes what the Server keys a connection by, so turning it on by default would change the identity of every existing deployment at once and would publish a machine name the operator never chose to publish. `1` turns it on, `0` and empty leave the previous behaviour, and an unknown spelling is a startup failure rather than a silent off. |
 
@@ -1704,11 +1712,13 @@ request path.
       case that can never succeed.
 - [ ] `connector-node id` prints the node id and nothing else, and the Server has
       no endpoint that assigns, overrides or looks up a `node-id`.
-- [ ] No API lists scope names. `connector-node scope list` is the only way to learn
-      them, it runs on the Node, it prints names and never paths, and it decodes
-      with the same strict decoder `run` uses so a name it prints is a name the Node
-      serves. A listing that accepted a policy `run` refuses would send a caller to
-      a scope that answers `denied`.
+- [ ] No unauthenticated API lists scope names. `connector-node scope list` runs on
+      the Node, prints names and never paths, and decodes with the same strict
+      decoder `run` uses so a name it prints is a name the Node serves. A listing
+      that accepted a policy `run` refuses would send a caller to a scope that
+      answers `denied`. An authenticated caller that holds the Node's credential
+      can ask the Node over the HMAC-authenticated path (`node.detail`), and the
+      Server relays that answer without storing it.
 - [ ] The channel and the CLI API are served from one listener, and the CLI API
       path prefix is `/v1/` so a reverse proxy can block it without a second port.
 - [ ] The Node's policy file is the only place a scope or a permission is
