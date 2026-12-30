@@ -1022,3 +1022,26 @@ AI reflection archive, not here.
   first call after the shape was corrected, and that the Server log showed the
   transport it had negotiated. A probe that needs several attempts to produce a
   result has not shown which attempt was measuring the product.
+## A guard test that pins a superseded contract fails the suite it is meant to protect
+
+- `tests/version/release_guard_test.go` held `TestGuardRefusesAnExistingTag`, which
+  asserted that the release guard exits non-zero whenever the tag already exists.
+  Commit `d74095e` had made the guard idempotent — a tag already pointing at `HEAD`
+  is a release that is done, so the guard exits 0 — but the test was never updated.
+  `make check` failed at the `test-version` stage on a branch whose own changes had
+  nothing to do with the release guard.
+- The detection gap is structural: the guard script and its test live in different
+  files, so a change to the script's contract produces no diff in the test and no
+  compile error. The test keeps passing right up until the day it runs against the
+  new behaviour, and then it fails in an unrelated stage, which reads as "my change
+  broke the build" rather than "this assertion is stale".
+- The fix was to split the assertion into the two contracts the guard actually has:
+  `TestGuardSkipsAReleaseAlreadyDoneAtHead` for a tag at `HEAD`, and
+  `TestGuardRefusesATagThatNamesAnotherCommit` for a tag pointing elsewhere. The
+  guard script was not touched, because the script was right and the test was wrong.
+- When a suite fails in a stage unrelated to the change under test, read the failing
+  assertion against the current implementation before assuming the change caused it.
+  A pre-existing stale assertion is not a reason to skip the stage, and it is not a
+  reason to edit the implementation to satisfy the test.
+- Recorded in
+  `issues/done/issue-release-guard-test-asserts-the-old-tag-contract.md`.
