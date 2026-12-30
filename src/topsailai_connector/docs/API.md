@@ -234,6 +234,13 @@ Rules that hold on this surface:
 - **A Node refusal is relayed, not decided.** The Server does not hold the node
   secret, so a refusal from the Node is relayed with its code rather than answered
   with a half detail.
+- **A Node built before `node.detail` answers `unsupported_operation`.** The
+  operation is part of the wire vocabulary, so a Node that does not implement it
+  refuses it the same way it refuses any unimplemented operation, and the Server
+  relays that code. The whole detail is refused rather than answered in half,
+  because a half answer would read as a Node with nothing to report. The upgrade
+  order is therefore Server first, then each Node; the gap is recorded in
+  `issues/issue-node-detail-refused-by-an-older-node.md`.
 
 The check order is fixed: the handler must be wired, the method must be `GET`, the
 path must name a well-formed node id, the client proof must verify, the node proof

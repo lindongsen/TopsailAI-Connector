@@ -469,6 +469,26 @@ func TestHandlerDetailRelaysANodeRefusal(t *testing.T) {
 	}
 }
 
+// TestHandlerDetailRelaysAnUnsupportedOperationFromAnOlderNode checks that a Node
+// built before node.detail refuses the whole detail rather than answering in half.
+func TestHandlerDetailRelaysAnUnsupportedOperationFromAnOlderNode(t *testing.T) {
+	fixture := newFixture(t, false)
+	if _, _, err := fixture.registry.Register(&fakeChannel{nodeID: testNodeID}); err != nil {
+		t.Fatalf("Register() = %v, want nil", err)
+	}
+	fixture.forwarder.response = protocol.Failure(protocol.CodeUnsupportedOperation)
+
+	recorder := serve(fixture.handler, signedDetailRequest(t, testNodeID))
+	body := decodeEnvelope(t, recorder)
+
+	if body.Code != protocol.CodeUnsupportedOperation {
+		t.Fatalf("code = %v, want unsupported_operation", body.Code)
+	}
+	if len(body.Data) != 0 {
+		t.Fatalf("a refusal carried data: %s", body.Data)
+	}
+}
+
 // TestHandlerDetailRefusesAnUnsignedRequest checks that the detail is not public.
 func TestHandlerDetailRefusesAnUnsignedRequest(t *testing.T) {
 	fixture := newFixture(t, true)
