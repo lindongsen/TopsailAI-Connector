@@ -6,7 +6,11 @@
 // either direction would make the two binaries disagree about the contract.
 package protocol
 
-import "fmt"
+import (
+	"fmt"
+
+	"topsailai_connector/internal/security"
+)
 
 // Version is the wire protocol version. The Server and the Node exchange it
 // during the handshake and refuse to continue when the major part differs, so a
@@ -66,6 +70,56 @@ type Hello struct {
 	// absent list means the Node speaks only the original JSON transport, so an
 	// older Node keeps working without a protocol change.
 	FileTransports []FileTransportVersion `json:"file_transports,omitempty"`
+	// Registration is the derived half of the Node's identity, and it is absent
+	// when the Node reported none.
+	//
+	// It is a separate field rather than a replacement for NodeID because the two
+	// halves answer different questions: the node id is the address the Node
+	// generated for itself, and the hash is derived from the machine it runs on.
+	// The pair is the identity the Server routes by, which is what lets one
+	// package carrying an embedded identity be installed on several machines at
+	// once without those machines evicting each other.
+	//
+	// An absent value is the normal case for a Node built before the field
+	// existed, and it is also the normal case for a Node whose operator turned the
+	// registration mode off. A Server therefore treats it as "no derived identity"
+	// rather than as a malformed hello.
+	Registration *NodeRegistration `json:"registration,omitempty"`
+}
+
+// NodeRegistration is the derived identity a Node reports in hello.
+//
+// Every field except NodeID is optional. The hostname and the address are a try: a
+// Node that could not read either still registers, and the value it could not read
+// is filled with the process start time instead. A rule that required either field
+// would turn a best-effort lookup into a requirement.
+//
+// The values are facts about a machine and never a credential, so registering them
+// gives the Server nothing it could use to forge a Node proof. The Server holds no
+// Node secret and no derived value of one, and this struct does not change that.
+type NodeRegistration struct {
+	// NodeID repeats the node id, so the registration is one value an operator can
+	// read on its own. It is optional here: the hello already carries it, and a
+	// registration that omits it is read as the hello's value.
+	NodeID string `json:"node_id,omitempty"`
+	// Hash is the derived identity, in the grammar the security package validates.
+	Hash string `json:"hash,omitempty"`
+	// Hostname is the machine name the Node tried to read. Empty means the read
+	// failed.
+	Hostname string `json:"hostname,omitempty"`
+	// Address is the address the Node tried to read. Empty means the read failed.
+	Address string `json:"address,omitempty"`
+	// StartedAtMS is when the Node's process started, in milliseconds since the
+	// epoch. The Node records it in memory when the process starts, so the value
+	// describes the process rather than the moment it registered.
+	StartedAtMS int64 `json:"started_at_ms,omitempty"`
+	// HostnameSource and AddressSource name how each value was obtained: "host",
+	// "address", "start_time" for the fallback, or empty when the value is absent.
+	//
+	// They are reported because a hash alone cannot tell an operator why two nodes
+	// that look alike hash differently.
+	HostnameSource string `json:"hostname_source,omitempty"`
+	AddressSource  string `json:"address_source,omitempty"`
 }
 
 // HelloConfirm is the payload of FrameHelloConfirm, sent by the Server.
@@ -90,6 +144,11 @@ type HelloConfirm struct {
 // comparison decide, because an empty configured token compared against an empty
 // presented token would match, and a deployment that forgot to set the variable
 // would then accept every Node.
+//
+// The registration is checked only when it is present. An absent one is the normal
+// case for a Node built before the field existed, so refusing it would refuse a
+// Node that works. A present one is checked, because a value the Server routes on
+// has to be a value it can check.
 func (h Hello) Validate() error {
 	if h.Version == "" {
 		return fmt.Errorf("hello carries no version")
@@ -99,6 +158,37 @@ func (h Hello) Validate() error {
 	}
 	if len(h.TunnelToken) == 0 {
 		return fmt.Errorf("hello carries no tunnel token")
+	}
+	if h.Registration != nil {
+		if err := h.Registration.check(h.NodeID); err != nil {
+			return fmt.Errorf("hello carries an unusable registration: %w", err)
+		}
+	}
+	return nil
+}
+
+// check validates one registration against the node id it travels with.
+//
+// The node id is compared rather than assumed, because a registration that names a
+// different node id is a hello whose two halves disagree, and the Server would then
+// route by one identity and log another.
+func (r NodeRegistration) check(nodeID string) error {
+	if r.NodeID != "" && r.NodeID != nodeID {
+		return fmt.Errorf("the registration names %q and the hello names %q", r.NodeID, nodeID)
+	}
+	if r.Hash != "" {
+		if err := security.ValidateNodeHash(r.Hash); err != nil {
+			return err
+		}
+	}
+	if len(r.Hostname) > security.MaxNodeHostnameBytes {
+		return fmt.Errorf("the hostname is %d bytes, want at most %d", len(r.Hostname), security.MaxNodeHostnameBytes)
+	}
+	if len(r.Address) > security.MaxNodeAddressBytes {
+		return fmt.Errorf("the address is %d bytes, want at most %d", len(r.Address), security.MaxNodeAddressBytes)
+	}
+	if r.StartedAtMS < 0 {
+		return fmt.Errorf("started_at_ms is negative")
 	}
 	return nil
 }
