@@ -405,37 +405,52 @@ func (h *Handler) forward(parent context.Context, nodeID string, request protoco
 
 // DetailPathSuffix completes the node detail path.
 //
-// The detail is a sibling of the operation path rather than an operation, because it
-// is answered by the Server from the registry and never reaches a Node. Folding it
-// into the operation vocabulary would make it something a Node's policy has to grant
-// and something the Server would have to forward, and neither is true.
+// The detail is a sibling of the operation path rather than an operation, because
+// the two halves of the answer come from different parties and the path says which
+// half a caller is asking for. The registration half is answered by the Server from
+// its own registry; the operations and scopes half is answered by the Node over the
+// HMAC-authenticated `node.detail` operation, because the Node is the only authority
+// for them and the Server stores neither.
 const DetailPathSuffix = "/detail"
 
 // ServeDetail answers one node detail request.
 //
 // The check order is fixed and each step is a refusal:
 //
-//  0. The handler must be able to answer. A handler built without a registry
-//     refuses instead of panicking, for the same reason the operation path does.
+//  0. The handler must be able to answer. A handler built without a registry or a
+//     forwarder refuses instead of panicking, for the same reason the operation path
+//     does.
 //  1. The method must be GET. A detail request carries no body and changes nothing,
 //     so a POST would be a write that writes nothing.
 //  2. The path must name a node id, and the id must be well formed. A malformed id
 //     is refused before any proof is verified, so a typo does not become a
 //     credential test.
-//  3. The client proof must verify. The detail is answered from the Server's own
-//     registry, so the caller is authenticated by the client credential alone: there
-//     is no Node proof to carry, because no Node is asked anything.
+//  3. The client proof must verify. The caller is authenticated by the client
+//     credential before anything is forwarded, so an unauthenticated caller cannot
+//     use the Server to reach a Node.
 //  4. A live connection must exist for the node id.
+//  5. The Node is asked for the detail data only the Node is the authority for,
+//     over the HMAC-authenticated `node.detail` operation. The Node verifies the
+//     caller's node proof itself; the Server relays it unchanged and never sees the
+//     secret.
 //
-// The answer carries what the Node told the Server when it registered and nothing
-// else. It holds no scope path, no credential and no token, because the Server holds
-// none of those and a detail answer must not become a way to read a secret out of
-// the Server.
+// The answer merges two sources and holds no secret and no path:
+//
+//   - The registration half comes from the Server's registry: the node id, the
+//     derived hash, the hostname and address the Node reported, the process start
+//     time, how each value was obtained, the generation and the connect time.
+//   - The operations and scopes half comes from the Node, over the HMAC path. The
+//     Server stores neither, so it cannot answer for them and does not pretend to.
+//
+// A Node that refuses the detail is refused as a whole: the caller asked for the
+// Node's detail and a half answer would read as a Node with nothing to report. The
+// Node's refusal code is relayed unchanged, so a caller can tell "the credential was
+// rejected" from "the Node is offline".
 func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request) {
 	requestID := requestIDOf(request)
 
-	if h.registry == nil {
-		h.refuse(writer, requestID, protocol.CodeInternal, "handler is not wired to a registry")
+	if h.registry == nil || h.forwarder == nil {
+		h.refuse(writer, requestID, protocol.CodeInternal, "handler is not wired to a registry and a forwarder")
 		return
 	}
 
@@ -454,8 +469,50 @@ func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	if _, err := h.verifyClientProof(request, nil, "", requestID); err != nil {
+	nodeAuthHeader := request.Header.Get(security.NodeAuthHeader)
+	if nodeAuthHeader == "" {
+		h.refuse(writer, requestID, protocol.CodeUnauthenticated, "node proof header is missing")
+		return
+	}
+
+	if _, err := h.verifyClientProof(request, nil, nodeAuthHeader, requestID); err != nil {
 		h.refuse(writer, requestID, protocol.CodeUnauthenticated, "client proof is missing or does not verify")
+		return
+	}
+
+	if !isJSONContentType(request.Header.Get("Content-Type")) {
+		h.refuse(writer, requestID, protocol.CodeInvalidArgument, "content type must be application/json")
+		return
+	}
+
+	nodeAuth, err := security.ParseProof(nodeAuthHeader, security.SchemeNode)
+	if err != nil {
+		h.refuse(writer, requestID, protocol.CodeInvalidArgument, "node proof header is malformed")
+		return
+	}
+
+	if _, live := h.registry.Lookup(nodeID); !live {
+		h.refuse(writer, requestID, protocol.CodeNodeOffline, "no live connection for that node id")
+		return
+	}
+
+	// The detail is asked of the Node over the same authenticated path an operation
+	// travels. The Server does not verify the node proof: it does not hold the Node
+	// credential, and claiming to have checked it would be a lie about the one thing
+	// the caller relies on. The Node verifies it and refuses a caller that did not
+	// prove it may talk to this Node.
+	response, err := h.forward(request.Context(), nodeID, protocol.Request{
+		NodeID:    nodeID,
+		NodeAuth:  nodeAuth,
+		RequestID: requestID,
+		Operation: protocol.OperationNodeDetail,
+	})
+	if err != nil {
+		h.refuse(writer, requestID, CodeOfForwardError(err), "forwarding failed")
+		return
+	}
+	if !response.Succeeded() {
+		h.refuse(writer, requestID, response.Code, "the node refused the detail")
 		return
 	}
 
@@ -465,7 +522,13 @@ func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	payload, err := json.Marshal(detail)
+	merged, err := mergeNodeDetail(detail, response.Data)
+	if err != nil {
+		h.refuse(writer, requestID, protocol.CodeInternal, "the node detail could not be merged")
+		return
+	}
+
+	payload, err := json.Marshal(merged)
 	if err != nil {
 		h.refuse(writer, requestID, protocol.CodeInternal, "the node detail could not be encoded")
 		return
@@ -478,6 +541,73 @@ func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request)
 		RequestID: requestID,
 		Timestamp: h.now().UnixMilli(),
 	})
+}
+
+// nodeDetailAnswer is the payload the Node returns for `node.detail`.
+//
+// It is declared here rather than imported from the Node package, because the Server
+// and the Node share the wire contract and not the implementation. The fields are
+// the ones the Node is the authority for; the Server adds nothing to them.
+type nodeDetailAnswer struct {
+	NodeID     string   `json:"node_id"`
+	Operations []string `json:"operations"`
+	Scopes     []string `json:"scopes"`
+}
+
+// nodeDetailResponse is the payload the detail surface answers with.
+//
+// It is the registration half plus the node-sourced half, and it is a separate type
+// from NodeDetail because the two halves come from different parties: the
+// registration half is what the Server observed, the operations and scopes half is
+// what the Node answered over the HMAC path. Embedding the node-sourced fields into
+// NodeDetail would put them back in the registry's answer, which is exactly what the
+// design forbids.
+type nodeDetailResponse struct {
+	NodeID         string   `json:"node_id"`
+	Hash           string   `json:"hash,omitempty"`
+	Hostname       string   `json:"hostname,omitempty"`
+	Address        string   `json:"address,omitempty"`
+	StartedAtMS    int64    `json:"started_at_ms"`
+	HostnameSource string   `json:"hostname_source,omitempty"`
+	AddressSource  string   `json:"address_source,omitempty"`
+	Generation     uint64   `json:"generation"`
+	ConnectedSince int64    `json:"connected_since_ms"`
+	Operations     []string `json:"operations,omitempty"`
+	Scopes         []string `json:"scopes,omitempty"`
+}
+
+// mergeNodeDetail combines the registration half with the node-sourced half.
+//
+// The two halves answer different questions and come from different parties, so the
+// merge is explicit rather than a struct embedding: the registration half is what
+// the Server observed, the operations and scopes half is what the Node answered.
+//
+// The node id is taken from the Node's answer, because the Node is the authority for
+// its own identity. A Node that answers with a different id is refused rather than
+// merged, because a mismatch means the answer did not come from the Node the caller
+// asked about.
+func mergeNodeDetail(detail NodeDetail, data []byte) (nodeDetailResponse, error) {
+	var answer nodeDetailAnswer
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return nodeDetailResponse{}, err
+	}
+	if answer.NodeID != detail.NodeID {
+		return nodeDetailResponse{}, fmt.Errorf("the node answered for %q, want %q", answer.NodeID, detail.NodeID)
+	}
+
+	return nodeDetailResponse{
+		NodeID:         answer.NodeID,
+		Hash:           detail.Hash,
+		Hostname:       detail.Hostname,
+		Address:        detail.Address,
+		StartedAtMS:    detail.StartedAtMS,
+		HostnameSource: detail.HostnameSource,
+		AddressSource:  detail.AddressSource,
+		Generation:     detail.Generation,
+		ConnectedSince: detail.ConnectedSinceMS,
+		Operations:     answer.Operations,
+		Scopes:         answer.Scopes,
+	}, nil
 }
 
 // nodeIDFromDetailPath extracts the node id from the detail path.

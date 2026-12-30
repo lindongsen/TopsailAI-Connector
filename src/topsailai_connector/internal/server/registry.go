@@ -61,6 +61,12 @@ func (r Registration) NodeID() string {
 // sent and the generation the registry assigned. It carries no scope path, no
 // credential and no token, because the Server holds none of those and a detail
 // answer must not become a way to read a secret out of the Server.
+//
+// It carries no operations and no scopes. Those are the Node's own authority, and
+// the Server does not store them: the hello frame's advertised values are logged
+// and released with the frame. A caller that wants them asks the Node over the
+// HMAC-authenticated `node.detail` operation, which is the only party that can
+// answer for them.
 type NodeDetail struct {
 	// NodeID is the address the Node generated for itself.
 	NodeID string `json:"node_id"`
@@ -81,11 +87,6 @@ type NodeDetail struct {
 	Generation uint64 `json:"generation"`
 	// ConnectedSinceMS is when the Server accepted this connection.
 	ConnectedSinceMS int64 `json:"connected_since_ms"`
-	// Operations and Scopes are what the Node advertised in hello. The scopes are
-	// names only: the Server holds no scope table, so it cannot report a path even
-	// if it wanted to.
-	Operations []string `json:"operations,omitempty"`
-	Scopes     []string `json:"scopes,omitempty"`
 }
 
 // Registry maps a node identity to its live connection.
