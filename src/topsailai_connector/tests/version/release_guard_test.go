@@ -129,19 +129,49 @@ func TestGuardRefusesAnUntrackedVersionFile(t *testing.T) {
 	requireContains(t, output, "not tracked by git")
 }
 
-// TestGuardRefusesAnExistingTag checks that a tag is never moved, and that the
-// refusal names the remedy rather than only the problem.
-func TestGuardRefusesAnExistingTag(t *testing.T) {
+// TestGuardSkipsAReleaseAlreadyDoneAtHead checks the idempotent case: the tag for
+// this version already exists and points at HEAD, so the release is finished and a
+// second run must succeed without touching anything.
+//
+// It replaces a test that expected a refusal here. The guard changed to skip rather
+// than refuse, and the test still asserted the old contract, so `make check` failed
+// on a repository that was in fact releasable.
+func TestGuardSkipsAReleaseAlreadyDoneAtHead(t *testing.T) {
 	dir := scratchRepo(t)
 	if output, code := run(t, dir, "git", "tag", "-a", "v0.1.0", "-m", "Release v0.1.0"); code != 0 {
 		t.Fatalf("git tag failed: %s", output)
 	}
 
 	output, code := run(t, dir, "bash", scriptPath(t, "release-guard.sh"), "--project-dir", dir)
-	if code == 0 {
-		t.Fatalf("the guard accepted an existing tag; output: %s", output)
+	if code != 0 {
+		t.Fatalf("the guard refused an already-finished release; output: %s", output)
 	}
-	requireContains(t, output, "already exists")
+	requireContains(t, output, "already points at HEAD")
+	requireContains(t, output, "idempotent")
+}
+
+// TestGuardRefusesATagThatNamesAnotherCommit checks the other half of the same
+// branch: a tag is never moved, so a tag that exists but names a different commit
+// is refused, and the refusal names the remedy rather than only the problem.
+func TestGuardRefusesATagThatNamesAnotherCommit(t *testing.T) {
+	dir := scratchRepo(t)
+	if output, code := run(t, dir, "git", "tag", "-a", "v0.1.0", "-m", "Release v0.1.0"); code != 0 {
+		t.Fatalf("git tag failed: %s", output)
+	}
+	// A second commit moves HEAD away from the tag without moving the tag.
+	writeFile(t, filepath.Join(dir, "NOTE.md"), "after the release\n")
+	if output, code := run(t, dir, "git", "add", "NOTE.md"); code != 0 {
+		t.Fatalf("git add failed: %s", output)
+	}
+	if output, code := run(t, dir, "git", "commit", "-qm", "after the release"); code != 0 {
+		t.Fatalf("git commit failed: %s", output)
+	}
+
+	output, code := run(t, dir, "bash", scriptPath(t, "release-guard.sh"), "--project-dir", dir)
+	if code == 0 {
+		t.Fatalf("the guard accepted a tag that names another commit; output: %s", output)
+	}
+	requireContains(t, output, "a tag is never moved")
 	requireContains(t, output, "REVISION=2")
 }
 
