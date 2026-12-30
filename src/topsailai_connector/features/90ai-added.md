@@ -304,3 +304,17 @@ and received a sealed payload refuses. A wrong key fails the GCM authentication
 and is reported as a refusal, never as data. The mode does not hide request
 metadata, does not protect against a compromised Node, and is not a replacement
 for TLS.
+
+## Client Debian package
+
+`make deb` now builds two packages from one checkout: the existing
+`topsailai-connector-server` and a new `topsailai-connector-client`. The Client
+package carries the standalone `connector-cli` binary, the client skill and its
+own `/etc/profile.d` PATH entry, and ships no maintainer script, no conffile and
+no service, because the CLI reads its settings from the environment, from
+`--env-file`, or from `.env.local` beside the executable. `make deb-client`
+builds that package alone and clears only its own output, so a Server package
+built a moment earlier survives; `make release` builds both with the release
+version. The packager derives the version from `VERSION` and the commit and
+reads it back out of the package, so a disagreeing caller fails instead of
+shipping an artifact that lies.

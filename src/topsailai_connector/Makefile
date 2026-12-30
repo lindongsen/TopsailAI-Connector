@@ -284,13 +284,14 @@ BASE_IMAGE ?= alpine:latest
 DEB_OUTPUT_DIR ?= $(CURDIR)/build/output
 DEB_BUILD_DIR ?= $(CURDIR)/.tmp/deb
 DEB_BUILDER := $(CURDIR)/scripts/make-deb.sh
+DEB_CLIENT_BUILDER := $(CURDIR)/scripts/make-deb-client.sh
 
 # The unit suite is what `go test ./...` runs. Integration and BDD suites are
 # behind build tags so a plain unit run stays fast and needs no built binary.
 UNIT_TAGS :=
 INTEGRATION_TAGS := integration
 BDD_TAGS := bdd
-.PHONY: help build build-server build-node build-cli vet test test-unit test-server test-node test-shared test-version test-race coverage coverage-html integration bdd e2e measure measure-optin check fmt clean build-windows test-windows-compile package package-windows version check-version image deb deb-inspect deb-clean release release-check
+.PHONY: help build build-server build-node build-cli vet test test-unit test-server test-node test-shared test-version test-race coverage coverage-html integration bdd e2e measure measure-optin check fmt clean build-windows test-windows-compile package package-windows version check-version image deb deb-client deb-inspect deb-clean release release-check
 
 help:
 	@echo "Targets:"
@@ -322,7 +323,8 @@ help:
 	@echo "  version         Print the base, development and release versions of this checkout"
 	@echo "  check-version   Refuse to build when VERSION is missing, malformed or overridden"
 	@echo "  image           Build the Server image for this checkout as a development build"
-	@echo "  deb             Build the Server Debian package into $(DEB_OUTPUT_DIR)"
+	@echo "  deb             Build the Server and Client Debian packages into $(DEB_OUTPUT_DIR)"
+	@echo "  deb-client      Build the Client Debian package into $(DEB_OUTPUT_DIR)"
 	@echo "  deb-inspect     Report the package's control fields, conffiles and file list"
 	@echo "  deb-clean       Remove the package output and staging trees"
 	@echo "  release-check   Verify the release conditions without building or touching a ref"
@@ -808,12 +810,42 @@ image: check-version build-server
 # The version is derived by the packager from VERSION and the commit, and the
 # produced package is the authority: `make deb` prints the version read back from
 # the package it just built.
+#
+# Both packages are built here: the Server package and the Client package. They
+# are two packages rather than one because the two roles install onto different
+# hosts: a Server host needs the unit and the conffile, a client host needs only
+# the CLI, and one package carrying both would put a systemd unit on every
+# client machine. `deb-client` builds the Client package alone.
 deb: check-version
 	@echo "==> Clearing the packaging output so no stale package survives"
 	@$(DEB_CLEAN_COMMANDS)
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-server $(SERVER_PKG)
 	@bash $(DEB_BUILDER) \
+		--project-dir $(CURDIR) \
+		--output-dir '$(DEB_OUTPUT_DIR)' \
+		--build-dir '$(DEB_BUILD_DIR)' \
+		--revision $(REVISION) \
+		--bin-dir '$(BIN_DIR)'
+	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-cli $(CLI_PKG)
+	@bash $(DEB_CLIENT_BUILDER) \
+		--project-dir $(CURDIR) \
+		--output-dir '$(DEB_OUTPUT_DIR)' \
+		--build-dir '$(DEB_BUILD_DIR)' \
+		--revision $(REVISION) \
+		--bin-dir '$(BIN_DIR)'
+	@ls -lh $(DEB_OUTPUT_DIR)/*.deb
+
+# Build the Client package alone. Only the Client package's own output is cleared,
+# so a Server package built a moment earlier in the same output directory survives:
+# clearing the whole directory here would delete the artifact the operator just
+# built and leave a release with one package instead of two.
+deb-client: check-version
+	@[ -n "$(DEB_OUTPUT_DIR)" ] || { echo "DEB_OUTPUT_DIR is empty; refusing to clean" >&2; exit 1; }
+	@rm -f "$(DEB_OUTPUT_DIR)"/topsailai-connector-client_*.deb
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-cli $(CLI_PKG)
+	@bash $(DEB_CLIENT_BUILDER) \
 		--project-dir $(CURDIR) \
 		--output-dir '$(DEB_OUTPUT_DIR)' \
 		--build-dir '$(DEB_BUILD_DIR)' \
@@ -858,6 +890,7 @@ define DEB_CLEAN_COMMANDS
 [ -n "$(DEB_BUILD_DIR)" ] || { echo "DEB_BUILD_DIR is empty; refusing to clean" >&2; exit 1; }; \
 rm -rf "$(DEB_BUILD_DIR)"; \
 rm -f "$(DEB_OUTPUT_DIR)"/topsailai-connector-server_*.deb; \
+rm -f "$(DEB_OUTPUT_DIR)"/topsailai-connector-client_*.deb; \
 echo "removed $(DEB_BUILD_DIR) and $(DEB_OUTPUT_DIR)/*.deb"
 endef
 
@@ -924,7 +957,16 @@ release: build-server
 		--release \
 		--revision $(REVISION) \
 		--bin-dir '$(BIN_DIR)'
-	@echo "==> Package built and its version read back"
+	@echo "==> Building the release client package $(RELEASE_VERSION)"
+	CGO_ENABLED=0 go build -ldflags '$(VERSION_LDFLAGS)' -o $(BIN_DIR)/connector-cli $(CLI_PKG)
+	@bash $(DEB_CLIENT_BUILDER) \
+		--project-dir $(CURDIR) \
+		--output-dir '$(DEB_OUTPUT_DIR)' \
+		--build-dir '$(DEB_BUILD_DIR)' \
+		--release \
+		--revision $(REVISION) \
+		--bin-dir '$(BIN_DIR)'
+	@echo "==> Packages built and their versions read back"
 	@docker tag '$(IMAGE_NAME):$(RELEASE_VERSION)' '$(IMAGE_NAME):sha-$(SHORT_COMMIT)'
 	@docker tag '$(IMAGE_NAME):$(RELEASE_VERSION)' '$(IMAGE_NAME):latest'
 	@echo "==> Tagged $(IMAGE_NAME):sha-$(SHORT_COMMIT) and $(IMAGE_NAME):latest"

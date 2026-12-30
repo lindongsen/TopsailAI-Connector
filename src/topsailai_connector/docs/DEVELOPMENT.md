@@ -294,6 +294,39 @@ is. The generated launcher calls back into the script by its absolute path, so
 keep the script where it was when install ran; moving it means running install
 again.
 
+## Debian packages
+
+Two packages are built from one checkout, one per side of the Connector:
+
+```bash
+make deb          # both packages into build/output/
+make deb-client   # the Client package alone
+make deb-inspect  # control fields, conffiles and file list of every package
+make deb-clean    # remove the package output and the staging trees
+```
+
+| Package | Carries | Installs |
+| --- | --- | --- |
+| `topsailai-connector-server` | `connector-server`, the operator skill, the systemd unit, the environment file | `/topsailai/bin/connector-server`, `/topsailai/skills/connector-server-operations/SKILL.md`, `/lib/systemd/system/topsailai-connector-server.service`, `/etc/topsailai/connector-server.env` |
+| `topsailai-connector-client` | `connector-cli`, the client skill, a PATH entry | `/topsailai/bin/connector-cli`, `/topsailai/skills/connector-client/SKILL.md`, `/etc/profile.d/topsailai-connector-client.sh` |
+
+Each package is assembled by its own script, `scripts/make-deb.sh` and
+`scripts/make-deb-client.sh`, and each script derives the version from `VERSION`
+and the commit through `scripts/version.sh` and then reads the version back out
+of the package it produced. A caller that passes a disagreeing revision gets a
+failure rather than an artifact that lies.
+
+The Client package ships no maintainer script, no conffile and no service: the
+CLI reads its settings from the environment, from `--env-file`, or from
+`.env.local` beside the executable, so a credential never travels inside a
+package. Its binary is built with `CGO_ENABLED=0`, so the package installs on a
+host whose libc differs from the build host's. Each package owns its own
+`/etc/profile.d` file, so removing one never removes the other's PATH entry.
+
+`make release` builds both packages with the release version, and `make deb`
+builds both with the development version. `make clean` removes `build/output`,
+so a package that is about to be installed must be rebuilt after a clean.
+
 ## Container deployment
 
 `docker/Dockerfile` and `docker/docker-compose.yaml` deploy the server as a

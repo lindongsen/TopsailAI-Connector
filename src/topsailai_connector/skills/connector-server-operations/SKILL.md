@@ -64,7 +64,8 @@ make build BIN_DIR=/usr/local/bin
 
 The Server binary is `connector-server`. It also contains the CLI as a
 subcommand, so an operator who installs one binary gets both the Server and the
-client. There is no separate client binary.
+client. A caller who needs only the client installs the `topsailai-connector-client`
+package, which carries the standalone `connector-cli` binary.
 
 The Server is deployed on Linux. It is **not** cross-compiled for Windows: a
 Windows Server binary would be a build nobody runs, and producing one would invite
