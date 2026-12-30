@@ -24,7 +24,7 @@ func TestProcessStartIsRecordedOnce(t *testing.T) {
 func TestBuildRegistrationUsesTheHostnameWhenItIsObtained(t *testing.T) {
 	started := time.Unix(1767000000, 0).UTC()
 
-	registration := BuildRegistration("node-1", "build-host", true, "10.0.0.5", true, started)
+	registration := BuildRegistration("node-1", "build-host", true, "192.0.2.50", true, started)
 
 	if registration.Hostname != "build-host" {
 		t.Fatalf("hostname = %q, want %q", registration.Hostname, "build-host")
@@ -32,8 +32,8 @@ func TestBuildRegistrationUsesTheHostnameWhenItIsObtained(t *testing.T) {
 	if registration.HostnameSource != HostnameSourceHost {
 		t.Fatalf("hostname source = %q, want %q", registration.HostnameSource, HostnameSourceHost)
 	}
-	if registration.Address != "10.0.0.5" {
-		t.Fatalf("address = %q, want %q", registration.Address, "10.0.0.5")
+	if registration.Address != "192.0.2.50" {
+		t.Fatalf("address = %q, want %q", registration.Address, "192.0.2.50")
 	}
 	if registration.AddressSource != AddressSourceAddress {
 		t.Fatalf("address source = %q, want %q", registration.AddressSource, AddressSourceAddress)
@@ -97,8 +97,8 @@ func TestBuildRegistrationHashDependsOnTheProcessStartTime(t *testing.T) {
 func TestBuildRegistrationIsStableAcrossCalls(t *testing.T) {
 	started := time.Unix(1767000000, 0).UTC()
 
-	first := BuildRegistration("node-1", "build-host", true, "10.0.0.5", true, started)
-	second := BuildRegistration("node-1", "build-host", true, "10.0.0.5", true, started)
+	first := BuildRegistration("node-1", "build-host", true, "192.0.2.50", true, started)
+	second := BuildRegistration("node-1", "build-host", true, "192.0.2.50", true, started)
 
 	if first.Hash != second.Hash {
 		t.Fatalf("the same process produced two hashes: %q and %q", first.Hash, second.Hash)
@@ -114,8 +114,8 @@ func TestBuildRegistrationIsStableAcrossCalls(t *testing.T) {
 func TestBuildRegistrationSeparatesTwoMachines(t *testing.T) {
 	started := time.Unix(1767000000, 0).UTC()
 
-	first := BuildRegistration("embedded-node", "machine-a", true, "10.0.0.5", true, started)
-	second := BuildRegistration("embedded-node", "machine-b", true, "10.0.0.6", true, started)
+	first := BuildRegistration("embedded-node", "machine-a", true, "192.0.2.50", true, started)
+	second := BuildRegistration("embedded-node", "machine-b", true, "192.0.2.51", true, started)
 
 	if first.Hash == second.Hash {
 		t.Fatalf("two machines produced one hash: %q", first.Hash)
@@ -194,7 +194,7 @@ func TestSetProcessStartIsRestored(t *testing.T) {
 func TestBuildRegistrationCarriesTheNodeID(t *testing.T) {
 	nodeID := testNodeID(t)
 
-	registration := BuildRegistration(nodeID, "build-host", true, "10.0.0.5", true,
+	registration := BuildRegistration(nodeID, "build-host", true, "192.0.2.50", true,
 		time.Unix(1767000000, 0).UTC())
 
 	if registration.NodeID != nodeID {
