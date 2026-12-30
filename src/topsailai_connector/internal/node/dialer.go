@@ -511,7 +511,7 @@ func (d *Dialer) handshake(conn *websocket.Conn) (protocol.FileTransportVersion,
 		Version:        protocol.Version,
 		NodeID:         d.holder.NodeID(),
 		TunnelToken:    []byte(d.config.TunnelToken),
-		Operations:     d.advertisedOperations(),
+		Operations:     advertisedOperations(),
 		Scopes:         d.advertisedScopes(),
 		FileTransports: []protocol.FileTransportVersion{protocol.FileTransportBinaryV1},
 		Registration:   d.registrationForHello(),
@@ -625,7 +625,11 @@ func transportName(transport protocol.FileTransportVersion) string {
 // The list is derived from the protocol rather than from the policy, because it
 // describes what the binary implements. What a caller may actually do is decided per
 // request by the authority, so advertising an operation here grants nothing.
-func (d *Dialer) advertisedOperations() []string {
+//
+// It is a package-level function rather than a Dialer method because the node's
+// detail answer reports the same list, and the two must not drift apart: the hello
+// frame and the detail answer describe the same capability set.
+func advertisedOperations() []string {
 	candidates := []protocol.Operation{
 		protocol.OperationFileRead,
 		protocol.OperationFileList,
