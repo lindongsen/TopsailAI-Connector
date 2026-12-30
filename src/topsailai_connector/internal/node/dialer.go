@@ -465,6 +465,37 @@ func (d *Dialer) dial(ctx context.Context) (*websocket.Conn, error) {
 	return conn, nil
 }
 
+// registrationForHello builds the registration block carried by the hello frame,
+// or returns nil when the mode is off.
+//
+// The block is best-effort by construction: a hostname or an address that cannot be
+// read is replaced by the process start time rather than refused, so a container
+// without a resolvable hostname still registers. A failure here therefore never
+// breaks registration; it only changes what the Server is told about this process.
+func (d *Dialer) registrationForHello() *protocol.NodeRegistration {
+	if !d.config.RegisterIdentity {
+		return nil
+	}
+
+	hostname, hostnameObtained := ReadHostname()
+	address, addressObtained := ReadAddress()
+	registration := BuildRegistration(
+		d.holder.NodeID(),
+		hostname, hostnameObtained,
+		address, addressObtained,
+		ProcessStart(),
+	)
+
+	wire := protocol.NewNodeRegistration(registration)
+	d.logger.Info("registration identity collected",
+		"node_id", registration.NodeID,
+		"hash", registration.Hash,
+		"hostname_source", registration.HostnameSource,
+		"address_source", registration.AddressSource,
+	)
+	return &wire
+}
+
 // handshake sends hello and waits for the confirmation, and returns the content
 // transport the Server selected.
 //
@@ -483,6 +514,7 @@ func (d *Dialer) handshake(conn *websocket.Conn) (protocol.FileTransportVersion,
 		Operations:     d.advertisedOperations(),
 		Scopes:         d.advertisedScopes(),
 		FileTransports: []protocol.FileTransportVersion{protocol.FileTransportBinaryV1},
+		Registration:   d.registrationForHello(),
 	}
 
 	payload, err := json.Marshal(hello)

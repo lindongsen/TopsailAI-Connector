@@ -66,6 +66,17 @@ type Config struct {
 	// default, and a Node that does not set it behaves exactly as it did before the
 	// mode existed.
 	Stateless bool
+	// RegisterIdentity reports whether this Node reports the derived half of its
+	// identity when it registers.
+	//
+	// The mode is off unless it is asked for, because it sends a hostname and an
+	// address to the Server and an operator who does not want that must be able to
+	// keep them off the wire. Turning it on is what separates two machines that
+	// carry one package: a package with an embedded identity installs the same node
+	// id on every machine it is copied to, and a Server that keyed by the node id
+	// alone would treat those machines as one node and let them evict each other.
+	// The derived hash separates them.
+	RegisterIdentity bool
 }
 
 // LoadConfig builds a Config from a lookup function.
@@ -117,6 +128,11 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
+	registerIdentity, err := resolveRegisterIdentity(lookup("CONNECTOR_NODE_REGISTER_IDENTITY"))
+	if err != nil {
+		return Config{}, err
+	}
+
 	// A stateless Node has no config directory and no credential file: writing
 	// nothing is the whole point of the mode. The two paths are therefore left
 	// empty rather than resolved, and every consumer already treats an empty path
@@ -160,18 +176,37 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	}
 
 	return Config{
-		ServerURL:       serverURL,
-		TunnelToken:     tunnelToken,
-		ConfigDir:       configDir,
-		CredentialsPath: credentialsPath,
-		PolicyPath:      policyPath,
-		PolicyBytes:     policyBytes,
-		ReplayWindow:    window,
-		ReplayCapacity:  capacity,
-		ExecTimeout:     execTimeout,
-		ExecOutputBytes: execOutputBytes,
-		Stateless:       stateless,
+		ServerURL:        serverURL,
+		TunnelToken:      tunnelToken,
+		ConfigDir:        configDir,
+		CredentialsPath:  credentialsPath,
+		PolicyPath:       policyPath,
+		PolicyBytes:      policyBytes,
+		ReplayWindow:     window,
+		ReplayCapacity:   capacity,
+		ExecTimeout:      execTimeout,
+		ExecOutputBytes:  execOutputBytes,
+		Stateless:        stateless,
+		RegisterIdentity: registerIdentity,
 	}, nil
+}
+
+// resolveRegisterIdentity parses the registration-identity switch.
+//
+// The value is validated strictly: `1` enables the mode, an empty value or `0`
+// disables it, and anything else is refused rather than read as "off". The mode is
+// off unless it is asked for, because it puts a hostname and an address on the wire,
+// and a switch that silently accepted a spelling it did not understand would send
+// them anyway.
+func resolveRegisterIdentity(value string) (bool, error) {
+	switch value {
+	case "1":
+		return true, nil
+	case "", "0":
+		return false, nil
+	default:
+		return false, fmt.Errorf("CONNECTOR_NODE_REGISTER_IDENTITY must be 1 or 0, got %q", value)
+	}
 }
 
 // resolveStateless parses the stateless-mode switch.

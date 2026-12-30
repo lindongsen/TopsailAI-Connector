@@ -122,6 +122,23 @@ type NodeRegistration struct {
 	AddressSource  string `json:"address_source,omitempty"`
 }
 
+// NewNodeRegistration converts a validated registration into the wire form.
+//
+// The conversion is total: every field the security package produced is copied, and
+// a field the Node could not obtain stays empty rather than being replaced by a
+// placeholder, because the source fields already say which value was a fallback.
+func NewNodeRegistration(registration security.NodeRegistration) NodeRegistration {
+	return NodeRegistration{
+		NodeID:         registration.NodeID,
+		Hash:           registration.Hash,
+		Hostname:       registration.Hostname,
+		Address:        registration.Address,
+		StartedAtMS:    registration.StartedAtMS,
+		HostnameSource: registration.HostnameSource,
+		AddressSource:  registration.AddressSource,
+	}
+}
+
 // HelloConfirm is the payload of FrameHelloConfirm, sent by the Server.
 //
 // Generation is a monotonic counter the Server assigns to each accepted
