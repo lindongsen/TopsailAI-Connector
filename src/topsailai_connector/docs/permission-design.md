@@ -1264,12 +1264,17 @@ refusal. Each of the three original objections is answered rather than ignored:
   identity. Measured on a seeded build: `regenerate` changed the address from
   `node_27ha7z7j7oeptzukysx65cppmq` to `node_lqwsmz5nylf3hewfhzcd6p7p7q`, the
   credential kept working, and the retired address answered `node_offline`.
-- **Two copies would share one `node-id`.** This remains true, and it is the reason
-  the feature is off by default. The Server keeps an in-memory registry
-  `node_id -> connection`, so two machines running one binary evict each other. The
-  answer is one package per recipient, stated in the packaging summary, in the
-  generated env file and in the PRD. A build that embeds an identity is a build for
-  one machine.
+- **Two copies would share one `node-id`.** This was true, and it is the reason the
+  feature is off by default. The Server used to keep an in-memory registry
+  `node_id -> connection`, so two machines running one binary evicted each other.
+  The registry is now keyed by the pair `(node_id, hash)`, where the hash is derived
+  from the hostname, the address and the process start time, so two machines running
+  one binary no longer evict each other. The mode is opt-in through
+  `CONNECTOR_NODE_REGISTER_IDENTITY`, so a build that does not set it still keys by
+  the node id alone and still needs one package per recipient, stated in the
+  packaging summary, in the generated env file and in the PRD. See
+  `features/feature-node-detail-and-registration-identity.md`. A build that does not
+  set the mode is a build for one machine.
 - **An embedded credential is one secret for every recipient.** This also remains
   true. Revoking one recipient of a shared binary revokes all of them, so a package
   that embeds a credential must be rebuilt per recipient. The alternative — one
@@ -1478,6 +1483,8 @@ These are accepted for the first version and must be stated rather than hidden.
 | The replay cache is memory only | A proof captured before a restart can be replayed within its window after the restart | Accepted for `file.read`, `file.list` and `file.stat`, where a replay reads the same bytes again. It is **not** accepted for `command.exec`, where a replay runs the command a second time and the side effect is durable. The window is bounded by `CONNECTOR_NODE_REPLAY_WINDOW_SECONDS` and the cache is sized by `CONNECTOR_NODE_REPLAY_CAPACITY`; an operator who grants `exec` must keep the window short and the capacity large enough that a full cache never evicts an unexpired nonce. A restart-safe deduplication scheme is not implemented and is recorded as an open risk rather than a solved one |
 | The Server sees both proofs on the CLI path | A compromised Server can replay the node proof within its window | The Server receives no secret at all; the client proof is verified and dropped, the node proof is forwarded and released, and the Node's nonce cache refuses a second use |
 | Rotation is a coordinated change | Removing a credential breaks every caller using that `key_id` | Accepted; each caller has its own `key_id`, so the blast radius is one caller rather than every CLI. The procedure is documented rather than improvised |
+| The derived identity publishes a hostname and an address | A caller with a client credential learns the machine name and address of every Node that opted in | Accepted; the values are facts about a machine rather than secrets, and the mode is opt-in through `CONNECTOR_NODE_REGISTER_IDENTITY`, so a deployment that does not set it publishes nothing. The detail payload carries scope names only, never a scope path, so it is not a way to enumerate the filesystem |
+| The derived hash is not authenticated | A Node that lies about its hostname sends a hash of the lie, and the Server cannot detect it | Accepted; checking it would mean the Server knew the machine, which would make the Server an identity authority. The hash separates two machines that share a node id, which is its whole job, and it never authenticates one |
 
 ## Decisions
 
@@ -1507,6 +1514,9 @@ later change has to argue against it rather than silently reverse it.
 | Who decides whether an operation is permitted? | The Node, on both dimensions | The human stated that all permissions are controlled by the Node, covering the access scope and the concrete read/write/exec permission. The Server holds no scope list and no permission list, so it cannot answer "may this caller do this?" and does not try. A policy change and a new scope are therefore Node-local acts, which is what makes access impossible to widen by editing Server configuration. |
 | May the Server pre-approve a request? | No | The Server's authentication proves only that the caller may use the Server. A request the Server has already authenticated is still unauthenticated as far as the Node is concerned, so there is no approval field and an unknown field is refused rather than ignored. |
 | May a request state its own permission or role? | No | A caller that could state its own permission would be granting itself one. The request carries a scope name and an operation; the permission is derived from the operation and looked up in the Node's policy. |
+| May the Server answer what it knows about a Node? | Yes, from its own registry, and never by asking a Node | The human asked for an interface the CLI can use to read a Node's detail. The Server already holds the `hello` frame, so answering from the registry adds no persistence and no new authority: it reports what a Node chose to publish and nothing it inferred. The endpoint needs the client proof only, because it asks the Server rather than a Node, and it carries scope names only, so it is not a way to read a scope path or a secret out of the Server. |
+| Is the derived registration identity a credential? | No | It is derived from a hostname, an address and the process start time, which are facts about a machine rather than secrets. A plain SHA-256 is used rather than an HMAC over a secret, because the value is published and a keyed construction would make it impossible to reproduce from the facts it claims to describe. Its job is to separate two machines that share a node id, not to authenticate one. |
+| Is the registration identity mode on by default? | No | It changes what the Server keys a connection by, so turning it on by default would change the identity of every existing deployment at once and would publish a machine name the operator never chose to publish. `1` turns it on, `0` and empty leave the previous behaviour, and an unknown spelling is a startup failure rather than a silent off. |
 
 ## Enforcement checklist
 
@@ -1549,6 +1559,18 @@ request path.
       the exact node proof header digest, the request id, the timestamp and the
       nonce, so a valid client proof cannot be paired with a substituted node
       proof.
+- [ ] A detail answer carries no scope path, no credential, no secret and no proof
+      signature. It reports what a Node published in `hello` and what the Server
+      observed, and nothing it inferred.
+- [ ] A failed hostname or address lookup never stops a Node from registering. The
+      lookup is a try, so a rule that refused an empty value would turn a
+      best-effort lookup into a requirement.
+- [ ] The registration fallback is the process start time recorded in memory at
+      process start, never a clock read at registration time.
+- [ ] An unknown spelling of `CONNECTOR_NODE_REGISTER_IDENTITY` fails startup rather
+      than being read as off.
+- [ ] A detail lookup that matches two live connections under one node id is refused
+      as ambiguous rather than answered with one of them.
 - [ ] The node proof binds the node id, the key id, the operation, the scope, the
       path, the offset, the length, the request id, the timestamp and the nonce,
       with every field present even when empty or zero.

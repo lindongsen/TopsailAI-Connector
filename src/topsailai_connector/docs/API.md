@@ -3,7 +3,7 @@ maintainer: AI
 author: DawsonLin
 status: decided
 created: 2026-11-10
-updated: 2026-11-18
+updated: 2026-12-30
 ---
 
 # CLI HTTP API
@@ -93,7 +93,13 @@ listener, on one port, behind one TLS certificate:
 |---|---|---|
 | `/channel` | WebSocket, the channel protocol | Node |
 | `/v1/nodes/{node_id}/operations` | HTTP JSON | CLI |
+| `/v1/nodes/{node_id}/detail` | HTTP JSON | CLI |
 | `/downloads/{name}` | HTTP file download | Anyone who can reach the port |
+
+There are still three surfaces. The detail path is a second path on the CLI API
+surface, not a fourth surface: it shares the prefix, the client proof and the
+envelope, and it differs in one way that matters — the Server answers it from its
+own registry and never forwards it to a Node.
 
 One listener is chosen because two would mean two TLS certificates, two firewall
 rules and two reverse-proxy entries for one service, and because the two surfaces
@@ -163,6 +169,68 @@ CLI API, which verifies a client proof on every request, and a proxy rule that
 blocks `/v1/` from the internet would therefore block the downloads too. The two
 surfaces have different authentication and different reachability requirements,
 so they have different prefixes.
+
+### The node detail surface
+
+`GET /v1/nodes/{node_id}/detail` answers one question: what does the Server know
+about this Node right now.
+
+```
+GET /v1/nodes/node_7f3a.../detail
+```
+
+The answer is assembled from two sources and nothing else:
+
+- **What the Node reported.** When a Node registers it may send a registration
+  block in `hello` carrying a derived hash, the hostname and address it tried to
+  read, the time its process started, and which of those were read and which were
+  substituted. The Server stores that block for the life of the connection.
+- **What the Server observed.** The registry generation that installed the
+  connection and the time the Server accepted it.
+
+The response payload:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `node_id` | string | The address the Node generated for itself |
+| `hash` | string | The derived identity, absent when the Node reported none |
+| `hostname` | string | The machine name the Node tried to read |
+| `address` | string | The address the Node tried to read |
+| `started_at_ms` | int64 | When the Node's process started |
+| `hostname_source` | string | `host` when read, `start_time` when substituted |
+| `address_source` | string | `address` when read, `start_time` when substituted |
+| `generation` | uint64 | The registry generation that installed this connection |
+| `connected_since_ms` | int64 | When the Server accepted this connection |
+| `operations` | string[] | What the Node advertised in `hello` |
+| `scopes` | string[] | Scope **names** the Node advertised, never paths |
+
+Rules that hold on this surface:
+
+- **The Server answers it, not the Node.** The request never reaches a Node, so a
+  Node that is policy-restricted still has its detail readable by a caller holding
+  a client credential. That is the point: the question is about the Server's own
+  view, and asking the Node would make the Server's view depend on the Node's
+  policy.
+- **Only the client proof is required.** There is no node proof to carry, because
+  no Node is asked anything. A caller that sends a node proof has it ignored rather
+  than rejected, so one signing path serves both surfaces.
+- **The method is `GET`.** A detail request carries no body and changes nothing, so
+  a `POST` is refused rather than answered.
+- **The payload holds no secret and no path.** No credential, no token, no scope
+  path. The Server holds none of those, and a detail answer must not become a way
+  to read a secret out of the Server.
+- **A Node that reported nothing is still described.** A Node built before the
+  registration block existed is a working Node. Its detail answers with the node id,
+  the generation and the connect time, and the registration fields are absent
+  rather than empty strings.
+- **An unknown `node_id` is `node_offline`.** The detail answers from the registry,
+  so "no live connection" is the same answer the operation path gives, and a caller
+  does not learn two different ways that a Node is absent.
+
+The check order is fixed: the handler must be wired, the method must be `GET`, the
+path must name a well-formed node id, the client proof must verify, and a live
+connection must exist. The node id is checked before the proof, so a typo is
+reported as a malformed id rather than as an authentication failure.
 
 ### Headers
 
@@ -773,6 +841,63 @@ Rules:
 - The CLI's own timeout is longer than the Server's forward timeout, so the CLI
   receives the Server's `node_timeout` answer instead of giving up first and
   reporting a network error that hides the real cause.
+
+### Asking the Server what it knows about a Node
+
+`node detail` is a subcommand rather than an operation, because it is answered by
+the Server and never reaches a Node:
+
+```
+connector-server cli --server https://cloud.example:8443 \
+    --node-id node_7f3a... \
+    --client-credential operator-dawson.5f7k... \
+    node detail
+```
+
+| Flag | Environment | Required | Meaning |
+|---|---|---|---|
+| `--server` | `CONNECTOR_CLI_SERVER_URL` | yes | Server base URL, `http` or `https` |
+| `--node-id` | `CONNECTOR_CLI_NODE_ID` | yes | The Node whose detail is asked for |
+| `--client-credential` | `CONNECTOR_CLI_CLIENT_CREDENTIAL` | yes | `key_id.secret` the Server verifies |
+| `--request-id` | none | no | Correlation id signed by the client proof; generated when absent |
+| `--json` | `CONNECTOR_CLI_JSON` | no | Print the whole response envelope instead of the fields |
+
+The subcommand takes a second, smaller flag set on purpose. `--node-credential`,
+`--scope`, `--path`, `--offset`, `--length`, `-o`, `--force` and `--encrypt` belong
+to an operation, and passing one to `node detail` is refused rather than ignored,
+because an ignored flag is a command that did something other than what it looked
+like it did.
+
+The printed fields are the ones the Server returned, in a fixed order, with `-`
+standing for a value the Node did not report:
+
+```
+node_id           node_7f3a...
+hash              hash_9c1f...
+hostname          build-host
+address           192.0.2.50
+started_at_ms     1767139200000
+hostname_source   host
+address_source    address
+generation        3
+connected_since_ms 1767139260000
+operations        file.list,file.stat,file.read
+scopes            project
+```
+
+Rules:
+
+- **No node credential, no scope and no path are needed.** The Server answers from
+  its own registry, so the client credential is the only proof. A caller who holds
+  only a client credential can still read what a Node reported about itself.
+- **The request is a `GET` with no body.** The client proof is signed over the
+  method, the exact request target, the absence of a body and the absence of a node
+  proof, which is the canonical form the Server reproduces.
+- **A refusal exits `1` and a rejected command line exits `2`.** The same split the
+  operation path uses, so a script can branch on it without parsing the text.
+- **`--json` prints the envelope**, including the code and message, for a caller
+  that wants to distinguish `node_offline` from `unauthenticated` without reading
+  the formatted fields.
 
 ### Reading a whole file with `-o`
 

@@ -3,7 +3,7 @@ maintainer: AI
 author: DawsonLin
 status: decided
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-30
 ---
 
 # Environment Variables
@@ -234,6 +234,7 @@ it does not hold the secret that produced it.
 | `CONNECTOR_NODE_POLICY_FILE` | `<config>/policy.yaml` | `run`, `scope list` | Path to the policy file. A missing file is a startup failure |
 | `CONNECTOR_NODE_REPLAY_WINDOW_SECONDS` | `60` | `run` | How far a node proof timestamp may differ from the Node's clock. At least 1, at most 600 |
 | `CONNECTOR_NODE_REPLAY_CAPACITY` | `65536` | `run` | Number of unexpired node nonces the Node records. A full cache refuses new proofs rather than evicting a live nonce |
+| `CONNECTOR_NODE_REGISTER_IDENTITY` | unset | `run` | `1` makes the Node report a derived identity when it registers. The Node tries to read its hostname and its address, fills a value it could not read with the time its process started, and reports a SHA-256 hash of those values together with them. `0` and empty leave the behaviour unchanged. Any other spelling is a startup failure. The lookup is a try: a failure to read either value never stops the Node from registering |
 | `CONNECTOR_NODE_STATELESS` | unset | `run`, `scope list`, `id`, `regenerate`, `credential` | `1` runs the Node without creating any directory or file. `0` or empty leaves the file-backed behaviour unchanged. Any other value is a startup failure |
 | `CONNECTOR_NODE_ENV_FILE` | unset | `run` | Absolute path to a dotenv file holding `KEY=VALUE` pairs. There is deliberately no default location. A named file that does not exist is an error. The `--env-file` flag names the same file and wins over this variable |
 | `CONNECTOR_NODE_EXEC_TIMEOUT_SECONDS` | `30` | `run` | How long one `command.exec` may run before the Node kills its whole process group and answers `node_timeout`. A whole number of seconds, at least 1 and at most 3600. A timeout measured in hours is a bound nobody can reason about |
