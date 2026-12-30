@@ -313,6 +313,23 @@ ENVIRONMENT
         refuses new proofs rather than evicting a live nonce, because evicting one
         would re-open the replay window it exists to close.
 
+    CONNECTOR_NODE_REGISTER_IDENTITY
+        Whether the Node reports a derived identity when it registers. Default off.
+        Set to 1 to turn it on; 0 and an empty value turn it off, and any other
+        spelling is refused at startup rather than read as off.
+
+        When it is on, the Node tries to read its hostname and its address, and
+        fills a value it could not read with the time its process started. Those
+        values are combined into a SHA-256 hash and reported to the Server with
+        them, so the Server can tell two machines apart when one embed package was
+        installed on both. A value that is too long to report is reported as absent
+        rather than truncated, because a truncated hostname would name a machine
+        that does not exist.
+
+        The lookup is a try. A failure to read either value never stops the Node
+        from registering, and the Server is told which values were read and which
+        were substituted.
+
     CONNECTOR_NODE_EXEC_TIMEOUT_SECONDS
         How long one command.exec may run before the Node kills it together with
         every process it started. Default 30. At least 1, at most 3600. A command
@@ -555,6 +572,7 @@ ENVIRONMENT
   CONNECTOR_NODE_EXEC_OUTPUT_BYTES       default: 262144; 1024 to 4194304
   CONNECTOR_NODE_STATELESS               default: unset; 1 runs without writing
   CONNECTOR_NODE_ENV_FILE                default: unset; absolute path to a dotenv file
+  CONNECTOR_NODE_REGISTER_IDENTITY       default: off; 1 reports a derived identity
 
 EXIT STATUS
   0   The Node stopped after a signal.
