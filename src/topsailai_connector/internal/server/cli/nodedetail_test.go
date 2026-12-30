@@ -55,7 +55,11 @@ func TestParseNodeDetailArgumentsReadsTheFlags(t *testing.T) {
 	}
 
 	options, handled, err := parseNodeDetailArguments(
-		[]string{"--client-credential", "operator.client-secret-0123456789abcdefghij", "--node-id", "node_ysj64hfylk2ke3aui65fygln2e"},
+		[]string{
+			"--client-credential", "operator.client-secret-0123456789abcdefghij",
+			"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
+			"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
+		},
 		lookup,
 	)
 	if err != nil {
@@ -70,6 +74,9 @@ func TestParseNodeDetailArgumentsReadsTheFlags(t *testing.T) {
 	if options.ClientCredential.KeyID != "operator" {
 		t.Errorf("ClientCredential.KeyID = %q, want operator", options.ClientCredential.KeyID)
 	}
+	if options.NodeCredential.KeyID != "node_ysj64hfylk2ke3aui65fygln2e" {
+		t.Errorf("NodeCredential.KeyID = %q, want the node id", options.NodeCredential.KeyID)
+	}
 	if options.NodeID != "node_ysj64hfylk2ke3aui65fygln2e" {
 		t.Errorf("NodeID = %q", options.NodeID)
 	}
@@ -81,7 +88,11 @@ func TestParseNodeDetailArgumentsReadsTheFlags(t *testing.T) {
 // refusal must name the flag so the caller knows what to supply.
 func TestParseNodeDetailArgumentsRefusesAMissingNodeID(t *testing.T) {
 	_, _, err := parseNodeDetailArguments(
-		[]string{"--server", "http://192.0.2.10:8743", "--client-credential", "operator.client-secret-0123456789abcdefghij"},
+		[]string{
+			"--server", "http://192.0.2.10:8743",
+			"--client-credential", "operator.client-secret-0123456789abcdefghij",
+			"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
+		},
 		func(string) string { return "" },
 	)
 	if err == nil {
@@ -89,6 +100,30 @@ func TestParseNodeDetailArgumentsRefusesAMissingNodeID(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "--node-id") {
 		t.Errorf("error does not name --node-id: %v", err)
+	}
+}
+
+// TestParseNodeDetailArgumentsRefusesAMissingNodeCredential checks that the node
+// credential is required.
+//
+// The operations and scopes half of the answer is the Node's authority, so the
+// Server forwards the question to the Node over the HMAC-authenticated path. A
+// detail query with no node credential could not carry the node proof that path
+// requires, so the command line is refused before anything is sent.
+func TestParseNodeDetailArgumentsRefusesAMissingNodeCredential(t *testing.T) {
+	_, _, err := parseNodeDetailArguments(
+		[]string{
+			"--server", "http://192.0.2.10:8743",
+			"--client-credential", "operator.client-secret-0123456789abcdefghij",
+			"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
+		},
+		func(string) string { return "" },
+	)
+	if err == nil {
+		t.Fatal("parseNodeDetailArguments accepted a command line with no node credential")
+	}
+	if !strings.Contains(err.Error(), "--node-credential") {
+		t.Errorf("error does not name --node-credential: %v", err)
 	}
 }
 
@@ -101,7 +136,13 @@ func TestParseNodeDetailArgumentsRefusesAMissingNodeID(t *testing.T) {
 // unknown flag rather than as a flag that does not apply.
 func TestParseNodeDetailArgumentsRefusesAnOperationFlag(t *testing.T) {
 	_, _, err := parseNodeDetailArguments(
-		[]string{"--server", "http://192.0.2.10:8743", "--client-credential", "operator.client-secret-0123456789abcdefghij", "--node-id", "node_ysj64hfylk2ke3aui65fygln2e", "--scope", "project"},
+		[]string{
+			"--server", "http://192.0.2.10:8743",
+			"--client-credential", "operator.client-secret-0123456789abcdefghij",
+			"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
+			"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
+			"--scope", "project",
+		},
 		func(string) string { return "" },
 	)
 	if err == nil {
@@ -116,7 +157,13 @@ func TestParseNodeDetailArgumentsRefusesAnOperationFlag(t *testing.T) {
 // refused rather than read as part of the query.
 func TestParseNodeDetailArgumentsRefusesAPositionalArgument(t *testing.T) {
 	_, _, err := parseNodeDetailArguments(
-		[]string{"--server", "http://192.0.2.10:8743", "--client-credential", "operator.client-secret-0123456789abcdefghij", "--node-id", "node_ysj64hfylk2ke3aui65fygln2e", "extra"},
+		[]string{
+			"--server", "http://192.0.2.10:8743",
+			"--client-credential", "operator.client-secret-0123456789abcdefghij",
+			"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
+			"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
+			"extra",
+		},
 		func(string) string { return "" },
 	)
 	if err == nil {
@@ -124,16 +171,17 @@ func TestParseNodeDetailArgumentsRefusesAPositionalArgument(t *testing.T) {
 	}
 }
 
-// TestSendNodeDetailSignsAGetWithTheClientProofOnly checks the request shape.
+// TestSendNodeDetailSignsAGetWithBothProofs checks the request shape.
 //
-// The detail query is answered by the Server from its own registry, so the request
-// carries no body and no node proof. A request that carried either would be refused
-// by the Server, and the failure would look like a credential problem.
-func TestSendNodeDetailSignsAGetWithTheClientProofOnly(t *testing.T) {
+// The operations and scopes half of the answer is the Node's authority, so the
+// request carries a node proof for the `node.detail` operation in addition to the
+// client proof. The client proof binds the node proof header, so a request that
+// carried only one of them would be refused.
+func TestSendNodeDetailSignsAGetWithBothProofs(t *testing.T) {
 	server, recorded := newRecordingServer(t, http.StatusOK, detailEnvelope)
 
 	client := &Client{}
-	envelope, err := client.SendNodeDetail(testClientCredential(), server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
+	envelope, err := client.SendNodeDetail(testClientCredential(), testNodeCredential(), server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
 	if err != nil {
 		t.Fatalf("SendNodeDetail: %v", err)
 	}
@@ -154,8 +202,8 @@ func TestSendNodeDetailSignsAGetWithTheClientProofOnly(t *testing.T) {
 	if len(received.body) != 0 {
 		t.Errorf("body = %q, want empty", received.body)
 	}
-	if received.header.Get(security.NodeAuthHeader) != "" {
-		t.Errorf("node proof header = %q, want empty", received.header.Get(security.NodeAuthHeader))
+	if received.header.Get(security.NodeAuthHeader) == "" {
+		t.Error("node proof header is empty")
 	}
 	if received.header.Get(security.ClientAuthHeader) == "" {
 		t.Error("client proof header is empty")
@@ -173,9 +221,24 @@ func TestSendNodeDetailRefusesAMalformedCredential(t *testing.T) {
 	server, recorded := newRecordingServer(t, http.StatusOK, detailEnvelope)
 
 	client := &Client{}
-	_, err := client.SendNodeDetail(security.Credential{KeyID: "operator", Secret: "short"}, server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
+	_, err := client.SendNodeDetail(security.Credential{KeyID: "operator", Secret: "short"}, testNodeCredential(), server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
 	if err == nil {
 		t.Fatal("SendNodeDetail accepted a malformed credential")
+	}
+	if len(*recorded) != 0 {
+		t.Errorf("server received %d requests, want 0", len(*recorded))
+	}
+}
+
+// TestSendNodeDetailRefusesAMalformedNodeCredential checks that a malformed node
+// credential is refused locally too.
+func TestSendNodeDetailRefusesAMalformedNodeCredential(t *testing.T) {
+	server, recorded := newRecordingServer(t, http.StatusOK, detailEnvelope)
+
+	client := &Client{}
+	_, err := client.SendNodeDetail(testClientCredential(), security.Credential{KeyID: "node_ysj64hfylk2ke3aui65fygln2e", Secret: "short"}, server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
+	if err == nil {
+		t.Fatal("SendNodeDetail accepted a malformed node credential")
 	}
 	if len(*recorded) != 0 {
 		t.Errorf("server received %d requests, want 0", len(*recorded))
@@ -188,7 +251,7 @@ func TestSendNodeDetailRefusesAMalformedNodeID(t *testing.T) {
 	server, recorded := newRecordingServer(t, http.StatusOK, detailEnvelope)
 
 	client := &Client{}
-	_, err := client.SendNodeDetail(testClientCredential(), server.URL, "../other", "req_1")
+	_, err := client.SendNodeDetail(testClientCredential(), testNodeCredential(), server.URL, "../other", "req_1")
 	if err == nil {
 		t.Fatal("SendNodeDetail accepted a malformed node id")
 	}
@@ -202,7 +265,7 @@ func TestDecodeNodeDetailReadsThePayload(t *testing.T) {
 	server, _ := newRecordingServer(t, http.StatusOK, detailEnvelope)
 
 	client := &Client{}
-	envelope, err := client.SendNodeDetail(testClientCredential(), server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
+	envelope, err := client.SendNodeDetail(testClientCredential(), testNodeCredential(), server.URL, "node_ysj64hfylk2ke3aui65fygln2e", "req_1")
 	if err != nil {
 		t.Fatalf("SendNodeDetail: %v", err)
 	}
@@ -245,6 +308,7 @@ func TestRunNodeDetailPrintsTheDetail(t *testing.T) {
 		"node", "detail",
 		"--server", server.URL,
 		"--client-credential", "operator.client-secret-0123456789abcdefghij",
+		"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
 		"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
 	}, func(string) string { return "" }, &stdout, &stderr)
 
@@ -268,6 +332,7 @@ func TestRunNodeDetailReportsARefusal(t *testing.T) {
 		"node", "detail",
 		"--server", server.URL,
 		"--client-credential", "operator.client-secret-0123456789abcdefghij",
+		"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
 		"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
 	}, func(string) string { return "" }, &stdout, &stderr)
 
@@ -289,10 +354,30 @@ func TestRunNodeDetailRefusesAMissingNodeID(t *testing.T) {
 		"node", "detail",
 		"--server", "http://192.0.2.10:8743",
 		"--client-credential", "operator.client-secret-0123456789abcdefghij",
+		"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
 	}, func(string) string { return "" }, &stdout, &stderr)
 
 	if status != 2 {
 		t.Fatalf("status = %d, want 2", status)
+	}
+}
+
+// TestRunNodeDetailRefusesAMissingNodeCredential checks the usage exit status when
+// the node credential is absent.
+func TestRunNodeDetailRefusesAMissingNodeCredential(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	status := RunAs("connector-cli", []string{
+		"node", "detail",
+		"--server", "http://192.0.2.10:8743",
+		"--client-credential", "operator.client-secret-0123456789abcdefghij",
+		"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
+	}, func(string) string { return "" }, &stdout, &stderr)
+
+	if status != 2 {
+		t.Fatalf("status = %d, want 2", status)
+	}
+	if !strings.Contains(stderr.String(), "--node-credential") {
+		t.Errorf("stderr does not name --node-credential: %s", stderr.String())
 	}
 }
 
@@ -334,7 +419,7 @@ func TestFormatNodeDetailSubstitutesADashForAnEmptyValue(t *testing.T) {
 // discover why the variable was ignored.
 func TestNodeDetailHelpNamesTheEnvironmentVariables(t *testing.T) {
 	help := nodeDetailHelpText("connector-cli")
-	for _, want := range []string{EnvServerURL, EnvClientCredential, EnvNodeID, EnvRequestID} {
+	for _, want := range []string{EnvServerURL, EnvClientCredential, EnvNodeCredential, EnvNodeID, EnvRequestID} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help does not name %q", want)
 		}
