@@ -563,3 +563,98 @@ func (t *strippingTransport) RoundTrip(request *http.Request) (*http.Response, e
 	request.ContentLength = int64(len(stripped))
 	return t.next.RoundTrip(request)
 }
+
+// TestEndToEndNodeDetailReturnsTheNodeSourcedFields drives one node detail from the
+// CLI through the Server to the Node and back, over a real socket.
+//
+// The operations and scopes half of the answer is the Node's authority, so this test
+// proves the Server forwards the question over the HMAC-authenticated path and the
+// Node answers it, rather than the Server inventing the fields from its registry.
+func TestEndToEndNodeDetailReturnsTheNodeSourcedFields(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	envelope, err := client.SendNodeDetail(fixture.clientCredential, fixture.nodeCredential, fixture.serverURL, fixture.nodeID, "")
+	if err != nil {
+		t.Fatalf("send the detail: %v", err)
+	}
+	if !envelope.Succeeded() {
+		t.Fatalf("the detail was refused with code %d and message %q", envelope.Code, envelope.Message)
+	}
+
+	detail, err := cli.DecodeNodeDetail(envelope)
+	if err != nil {
+		t.Fatalf("decode the detail: %v", err)
+	}
+	if detail.NodeID != fixture.nodeID {
+		t.Fatalf("node id is %q, want %q", detail.NodeID, fixture.nodeID)
+	}
+	if len(detail.Operations) == 0 {
+		t.Fatal("the node answered no operations")
+	}
+	if len(detail.Scopes) == 0 {
+		t.Fatal("the node answered no scopes")
+	}
+}
+
+// TestEndToEndNodeDetailRefusesAWrongNodeCredential proves the Node's gate answers
+// the forwarded detail question, and that the Server relays that refusal.
+//
+// The wrong credential keeps the right key identifier and carries a different
+// secret, so the Node finds the entry and the signature fails. A Server that
+// answered unauthenticated here without forwarding would be a Server that claims a
+// check it never performed.
+func TestEndToEndNodeDetailRefusesAWrongNodeCredential(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	wrong := fixture.nodeCredential
+	wrong.Secret = security.Secret("not-the-node-secret-but-long-enough-to-pass")
+
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	envelope, err := client.SendNodeDetail(fixture.clientCredential, wrong, fixture.serverURL, fixture.nodeID, "")
+	if err != nil {
+		t.Fatalf("send the detail: %v", err)
+	}
+	if envelope.Code != protocol.CodeUnauthenticated {
+		t.Fatalf("code is %d, want %d", envelope.Code, protocol.CodeUnauthenticated)
+	}
+	if len(envelope.Data) != 0 {
+		t.Fatalf("a refusal carried data: %s", envelope.Data)
+	}
+}
+
+// TestEndToEndNodeDetailRefusesAWrongClientCredential proves the Server's own gate
+// answers before the request reaches the Node.
+func TestEndToEndNodeDetailRefusesAWrongClientCredential(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	wrong := fixture.clientCredential
+	wrong.Secret = security.Secret("not-the-client-secret-but-long-enough-to-pass")
+
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	envelope, err := client.SendNodeDetail(wrong, fixture.nodeCredential, fixture.serverURL, fixture.nodeID, "")
+	if err != nil {
+		t.Fatalf("send the detail: %v", err)
+	}
+	if envelope.Code != protocol.CodeUnauthenticated {
+		t.Fatalf("code is %d, want %d", envelope.Code, protocol.CodeUnauthenticated)
+	}
+	if len(envelope.Data) != 0 {
+		t.Fatalf("a refusal carried data: %s", envelope.Data)
+	}
+}
+
+// TestEndToEndNodeDetailRefusesAnUnknownNodeID proves a detail for a Node that is
+// not connected is refused rather than queued.
+func TestEndToEndNodeDetailRefusesAnUnknownNodeID(t *testing.T) {
+	fixture := newEndToEndFixture(t)
+
+	client := &cli.Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	envelope, err := client.SendNodeDetail(fixture.clientCredential, fixture.nodeCredential, fixture.serverURL, "node_aaaaaaaaaaaaaaaaaaaaaaaaaa", "")
+	if err != nil {
+		t.Fatalf("send the detail: %v", err)
+	}
+	if envelope.Code != protocol.CodeNodeOffline {
+		t.Fatalf("code is %d, want %d", envelope.Code, protocol.CodeNodeOffline)
+	}
+}

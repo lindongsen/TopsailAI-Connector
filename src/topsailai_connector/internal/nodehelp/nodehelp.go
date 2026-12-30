@@ -149,11 +149,14 @@ SUBCOMMANDS
   scope list
         Print the scope names the policy defines, one per line, in sorted order.
 
-        Every CLI request carries a scope name, and a caller cannot ask this Node for
-        the list: the Node answers "denied" for a scope the policy does not define
-        and for a scope without a grant alike, so an answer that distinguished them
-        would let anyone enumerate the scopes on a machine they have no permission
-        on. The names come from the machine that defines them, which is this one.
+        Every CLI request carries a scope name. An unauthenticated caller cannot ask
+        this Node for the list: the Node answers "denied" for a scope the policy does
+        not define and for a scope without a grant alike, so an answer that
+        distinguished them would let anyone enumerate the scopes on a machine they
+        have no permission on. An authenticated caller that holds this Node's
+        credential can ask over the HMAC-authenticated path, which is the only way
+        the list leaves this machine. The names come from the machine that defines
+        them, which is this one.
 
         Names are printed, never paths. A name is public and already appears in the
         startup log; a path is this machine's filesystem layout.
@@ -774,11 +777,13 @@ DESCRIPTION
   defines. Without this command the only way to learn a name is to open the policy
   file or read a log line, which is why it exists.
 
-  A caller cannot ask the Node. The Node answers "denied" for a scope the policy
-  does not define and for a scope without a grant alike, so a caller cannot probe
-  for names: an answer that distinguished the two would let anyone enumerate the
-  scopes on a machine they have no permission on. The names therefore come from the
-  machine that defines them, which is this one.
+  An unauthenticated caller cannot ask the Node. The Node answers "denied" for a
+  scope the policy does not define and for a scope without a grant alike, so a
+  caller cannot probe for names: an answer that distinguished the two would let
+  anyone enumerate the scopes on a machine they have no permission on. An
+  authenticated caller that holds this Node's credential can ask over the
+  HMAC-authenticated path, which is the only way the list leaves this machine. The
+  names therefore come from the machine that defines them, which is this one.
 
   The names are read from the policy document, which is the only place a scope is
   defined. The answer is exactly the set the Node would serve, not a second list

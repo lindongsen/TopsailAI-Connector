@@ -156,6 +156,15 @@ func (d *Dispatcher) authorize(request protocol.Request) (*Scope, security.Secre
 		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request names no operation"), false
 	}
 
+	// `node.detail` consumes no scope permission, so it is answered here, after the
+	// proof verified and before the grant check. The node proof is the gate: a caller
+	// that did not prove it may talk to this Node is refused with `unauthenticated`
+	// above, and a caller that did is answered with the detail data the node is the
+	// authority for. The scope is not consulted, because the operation invokes none.
+	if request.Operation == protocol.OperationNodeDetail {
+		return nil, secret, protocol.Response{}, true
+	}
+
 	scope, err := d.authority.AuthorizeOperation(request.Operation, request.Scope)
 	if err != nil {
 		return nil, "", d.refuse(request, CodeOf(err), "authorization refused: %v", err), false
@@ -350,9 +359,43 @@ func (d *Dispatcher) perform(scope *Scope, request protocol.Request) ([]byte, er
 		return statPayload(scope, request)
 	case protocol.OperationCommandExec:
 		return execPayload(scope, request, d.exec.Timeout, d.exec.OutputBytes)
+	case protocol.OperationNodeDetail:
+		return d.nodeDetailPayload(request)
 	default:
 		return nil, newError(protocol.CodeInternal, "operation %q passed authorization but has no handler", request.Operation)
 	}
+}
+
+// nodeDetailPayload builds the detail data the node is the authority for.
+//
+// The answer carries the operations this node can serve and the scope names its
+// policy defines, plus the node id. It carries no scope path, no credential and no
+// token, because a detail answer must not become a way to read a secret or a
+// filesystem layout out of the node.
+//
+// The operations are derived from the protocol rather than from the policy, because
+// they describe what the binary implements. The scope names come from the authority,
+// which is the only place a scope is defined, so the answer is exactly the set the
+// node would serve rather than a second list that could drift from it.
+func (d *Dispatcher) nodeDetailPayload(request protocol.Request) ([]byte, error) {
+	operations := advertisedOperations()
+	scopes := d.authority.ScopeNames()
+	scopeNames := make([]string, 0, len(scopes))
+	for _, name := range scopes {
+		scopeNames = append(scopeNames, string(name))
+	}
+	return json.Marshal(nodeDetailResult{
+		NodeID:     request.NodeID,
+		Operations: operations,
+		Scopes:     scopeNames,
+	})
+}
+
+// nodeDetailResult is the payload of a successful `node.detail`.
+type nodeDetailResult struct {
+	NodeID     string   `json:"node_id"`
+	Operations []string `json:"operations"`
+	Scopes     []string `json:"scopes"`
 }
 
 // readPayload reads a byte range and encodes it as the documented read shape.

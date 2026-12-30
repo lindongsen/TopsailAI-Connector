@@ -587,8 +587,9 @@ func decodeEnvelope(body io.Reader, limit int64) (Envelope, error) {
 // change that breaks the contract, which is exactly the change a separate
 // declaration catches.
 //
-// The fields are the ones the Node reported when it registered, plus what the
-// Server itself observed. It holds no scope path, no credential and no token,
+// The registration half is what the Node reported when it connected; the operations
+// and scopes half is what the Node answered over the HMAC-authenticated path, so the
+// Server never stores it. It holds no scope path, no credential and no token,
 // because the Server holds none of those.
 type NodeDetail struct {
 	NodeID         string   `json:"node_id"`
@@ -604,65 +605,75 @@ type NodeDetail struct {
 	Scopes         []string `json:"scopes,omitempty"`
 }
 
-// detailRequest builds the signed GET that asks the Server for one node's detail.
+// detailRequest builds the signed request for a node detail.
 //
-// The request carries no body and no node proof, because the Server answers the
-// query from its own registry and asks no Node anything. The client proof is
-// therefore the only proof, and it is built over the same canonical form the
-// Server reproduces: the method, the exact request target, the absence of a body,
-// and the absence of a node proof header.
-//
-// A body digest is only computed when a body is present. Signing an empty body as
-// if it were present would produce a canonical form the Server does not reproduce,
-// and every detail query would fail with "signature does not verify".
-func (c *Client) detailRequest(credential security.Credential, serverURL, nodeID, requestID string) (*http.Request, error) {
-	if err := security.ValidateKeyID(credential.KeyID); err != nil {
-		return nil, fmt.Errorf("%w: client credential: %v", ErrUsage, err)
-	}
-	if err := security.ValidateCredentialSecret(credential.Secret); err != nil {
-		return nil, fmt.Errorf("%w: client credential: %v", ErrUsage, err)
-	}
-	if err := security.ValidateNodeID(nodeID); err != nil {
-		return nil, fmt.Errorf("%w: --node-id %v", ErrUsage, err)
-	}
-	if err := security.ValidateRequestID(requestID); err != nil {
-		return nil, fmt.Errorf("%w: --request-id %v", ErrUsage, err)
-	}
-
-	url, err := detailURL(serverURL, nodeID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUsage, err)
-	}
-
-	nowMS := c.now().UnixMilli()
-	clientNonce, err := security.NewNonce()
+// The request carries a node proof for the `node.detail` operation, because the
+// operations and scopes half of the answer is the node's authority and the Server
+// forwards the question to the node over the HMAC-authenticated path. The client
+// proof binds the exact node proof header bytes, so the two are built together.
+func detailRequest(url, nodeID string, credential, nodeCredential security.Credential, requestID string) (*http.Request, error) {
+	nonce, err := security.NewNonce()
 	if err != nil {
 		return nil, err
 	}
-	clientProof := security.Proof{
-		Scheme:      security.SchemeClient,
-		Version:     security.ProofVersion,
-		KeyID:       credential.KeyID,
-		TimestampMS: nowMS,
-		Nonce:       clientNonce,
+	timestamp := time.Now().UnixMilli()
+
+	// The node proof is built first, because the client proof binds the exact header
+	// bytes the Server will read.
+	nodeNonce, err := security.NewNonce()
+	if err != nil {
+		return nil, err
 	}
+	nodeCanonical := security.CanonicalNodeOperation(
+		nodeID,
+		nodeCredential.KeyID,
+		string(protocol.OperationNodeDetail),
+		"",
+		"",
+		0,
+		0,
+		requestID,
+		timestamp,
+		nodeNonce,
+		false,
+	)
+	nodeAuthHeader := security.FormatProof(security.Proof{
+		Scheme:      security.SchemeNode,
+		Version:     security.ProofVersion,
+		KeyID:       nodeCredential.KeyID,
+		TimestampMS: timestamp,
+		Nonce:       nodeNonce,
+		Signature:   security.Sign(nodeCredential.Secret, nodeCanonical),
+	})
+
+	request, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set(security.RequestIDHeader, requestID)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(security.NodeAuthHeader, nodeAuthHeader)
+
+	// The client proof binds the node proof header, so it is signed over the canonical
+	// input that includes the node proof digest.
 	clientCanonical := security.CanonicalClientRequest(
 		http.MethodGet,
 		requestTarget(url),
 		security.BodyDigest(nil, false),
-		security.BytesDigest(nil),
+		security.BytesDigest([]byte(nodeAuthHeader)),
 		requestID,
-		clientProof.TimestampMS,
-		clientProof.Nonce,
+		timestamp,
+		nonce,
 	)
-	clientProof.Signature = security.Sign(credential.Secret, clientCanonical)
+	request.Header.Set(security.ClientAuthHeader, security.FormatProof(security.Proof{
+		Scheme:      security.SchemeClient,
+		Version:     security.ProofVersion,
+		KeyID:       credential.KeyID,
+		TimestampMS: timestamp,
+		Nonce:       nonce,
+		Signature:   security.Sign(credential.Secret, clientCanonical),
+	}))
 
-	request, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	request.Header.Set(security.ClientAuthHeader, security.FormatProof(clientProof))
-	request.Header.Set(security.RequestIDHeader, requestID)
 	return request, nil
 }
 
@@ -688,14 +699,15 @@ func detailURL(serverURL, nodeID string) (string, error) {
 
 // SendNodeDetail asks the Server for one node's detail.
 //
-// The credential is validated before the request is built, so a malformed
-// credential is reported as a usage error and nothing is sent. Only the client
-// proof is built, because the Server answers from its own registry and no Node is
-// asked anything.
+// The credentials are validated before the request is built, so a malformed
+// credential is reported as a usage error and nothing is sent. The request carries
+// both a client proof and a node proof, because the operations and scopes half of
+// the answer is the Node's authority and the Server forwards the question to the
+// Node over the HMAC-authenticated path.
 //
 // A refusal still arrives as the envelope, so the caller can tell "the node is
 // offline" from "the credential was rejected" without parsing a status code.
-func (c *Client) SendNodeDetail(credential security.Credential, serverURL, nodeID, requestID string) (Envelope, error) {
+func (c *Client) SendNodeDetail(credential, nodeCredential security.Credential, serverURL, nodeID, requestID string) (Envelope, error) {
 	if requestID == "" {
 		generated, err := security.NewRequestID()
 		if err != nil {
@@ -704,7 +716,31 @@ func (c *Client) SendNodeDetail(credential security.Credential, serverURL, nodeI
 		requestID = generated
 	}
 
-	request, err := c.detailRequest(credential, serverURL, nodeID, requestID)
+	if err := security.ValidateKeyID(credential.KeyID); err != nil {
+		return Envelope{}, fmt.Errorf("%w: client credential: %v", ErrUsage, err)
+	}
+	if err := security.ValidateCredentialSecret(credential.Secret); err != nil {
+		return Envelope{}, fmt.Errorf("%w: client credential: %v", ErrUsage, err)
+	}
+	if err := security.ValidateKeyID(nodeCredential.KeyID); err != nil {
+		return Envelope{}, fmt.Errorf("%w: node credential: %v", ErrUsage, err)
+	}
+	if err := security.ValidateCredentialSecret(nodeCredential.Secret); err != nil {
+		return Envelope{}, fmt.Errorf("%w: node credential: %v", ErrUsage, err)
+	}
+	if err := security.ValidateNodeID(nodeID); err != nil {
+		return Envelope{}, fmt.Errorf("%w: --node-id %v", ErrUsage, err)
+	}
+	if err := security.ValidateRequestID(requestID); err != nil {
+		return Envelope{}, fmt.Errorf("%w: --request-id %v", ErrUsage, err)
+	}
+
+	url, err := detailURL(serverURL, nodeID)
+	if err != nil {
+		return Envelope{}, fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+
+	request, err := detailRequest(url, nodeID, credential, nodeCredential, requestID)
 	if err != nil {
 		return Envelope{}, err
 	}

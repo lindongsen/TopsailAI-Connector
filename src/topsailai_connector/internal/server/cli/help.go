@@ -84,10 +84,10 @@ OPERATIONS
 SUBCOMMANDS
   node detail   Ask the Server what it knows about one Node.
                 The answer is the information the Node reported when it
-                registered, plus what the Server itself observed. It is
-                answered by the Server from its own registry and never
-                reaches the Node, so only the client credential is needed
-                and no scope, path or node credential applies.
+                registered, plus the operations and scopes the Node itself
+                answers over the HMAC-authenticated path. Both the client
+                credential and the node credential are needed, and no scope
+                or path applies.
                 Run {{program}} node detail --help for its flags.
 
 FLAGS

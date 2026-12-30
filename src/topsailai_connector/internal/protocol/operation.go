@@ -25,6 +25,14 @@ const (
 	// node proof so the Server cannot substitute a command the caller did not ask
 	// for.
 	OperationCommandExec Operation = "command.exec"
+	// OperationNodeDetail asks the Node for the detail data only the Node is the
+	// authority for: the operations it can serve and the scope names its policy
+	// defines. It consumes no scope permission, so it is answered after the node
+	// proof verifies and before the grant check, and it carries no scope, path or
+	// argv. The Server never stores these values, so a caller that wants them asks
+	// the Node over the HMAC-authenticated path rather than reading them out of the
+	// Server's registry.
+	OperationNodeDetail Operation = "node.detail"
 )
 
 // Permission maps an operation to the permission it needs. The mapping lives
@@ -58,23 +66,36 @@ func (o Operation) Permission() (security.Permission, bool) {
 // `command.exec` is implemented. It is enabled here and gated by the `exec`
 // permission on the scope, which is the Node's own authority: a policy that grants
 // `read` grants nothing about running a program.
+//
+// `node.detail` is implemented. It is enabled here but consumes no scope
+// permission, so it is answered after the node proof verifies and before the grant
+// check. It is not advertised in hello, because the hello list describes the
+// operations a caller may invoke on a scope, and this one invokes none.
 func (o Operation) Enabled() bool {
 	switch o {
-	case OperationFileRead, OperationFileList, OperationFileStat, OperationCommandExec:
+	case OperationFileRead, OperationFileList, OperationFileStat, OperationCommandExec, OperationNodeDetail:
 		return true
 	default:
 		return false
 	}
 }
 
-// Validate checks that an operation is a known name. It does not check whether
-// the operation is enabled, because "unknown" and "not implemented yet" are
-// different answers and a caller needs to tell them apart.
+// Validate reports whether the operation is in the vocabulary.
+//
+// The vocabulary is the set of operations this protocol defines, which is wider
+// than the set that maps to a permission: `file.write` is declared so a
+// second-version policy parses, and `node.detail` consumes no scope permission,
+// so both are in the vocabulary without being grantable through a permission
+// mapping. A caller that names an operation must be told whether the name
+// exists, not whether it happens to be grantable.
 func (o Operation) Validate() error {
-	if _, ok := o.Permission(); !ok {
+	switch o {
+	case OperationFileRead, OperationFileWrite, OperationFileList,
+		OperationFileStat, OperationCommandExec, OperationNodeDetail:
+		return nil
+	default:
 		return fmt.Errorf("operation %q is not in the vocabulary", o)
 	}
-	return nil
 }
 
 // Request is one operation invocation.

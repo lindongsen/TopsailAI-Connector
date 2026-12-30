@@ -98,8 +98,10 @@ listener, on one port, behind one TLS certificate:
 
 There are still three surfaces. The detail path is a second path on the CLI API
 surface, not a fourth surface: it shares the prefix, the client proof and the
-envelope, and it differs in one way that matters — the Server answers it from its
-own registry and never forwards it to a Node.
+envelope, and it differs in one way that matters — the Server answers the
+registration half from its own registry and forwards the operations and scopes
+half to the Node over the HMAC-authenticated path, so the caller must present a
+node proof as well as a client proof.
 
 One listener is chosen because two would mean two TLS certificates, two firewall
 rules and two reverse-proxy entries for one service, and because the two surfaces
@@ -173,13 +175,13 @@ so they have different prefixes.
 ### The node detail surface
 
 `GET /v1/nodes/{node_id}/detail` answers one question: what does the Server know
-about this Node right now.
+about this Node right now, and what does the Node itself say it can do.
 
 ```
 GET /v1/nodes/node_7f3a.../detail
 ```
 
-The answer is assembled from two sources and nothing else:
+The answer is assembled from three sources and nothing else:
 
 - **What the Node reported.** When a Node registers it may send a registration
   block in `hello` carrying a derived hash, the hostname and address it tried to
@@ -187,6 +189,9 @@ The answer is assembled from two sources and nothing else:
   substituted. The Server stores that block for the life of the connection.
 - **What the Server observed.** The registry generation that installed the
   connection and the time the Server accepted it.
+- **What the Node answers.** The operations and scopes half is the Node's
+  authority, so the Server forwards a `node.detail` question to the Node over the
+  HMAC-authenticated path and merges the answer. The Server stores neither half.
 
 The response payload:
 
@@ -201,19 +206,19 @@ The response payload:
 | `address_source` | string | `address` when read, `start_time` when substituted |
 | `generation` | uint64 | The registry generation that installed this connection |
 | `connected_since_ms` | int64 | When the Server accepted this connection |
-| `operations` | string[] | What the Node advertised in `hello` |
-| `scopes` | string[] | Scope **names** the Node advertised, never paths |
+| `operations` | string[] | What the Node answered, node-sourced |
+| `scopes` | string[] | Scope **names** the Node answered, node-sourced, never paths |
 
 Rules that hold on this surface:
 
-- **The Server answers it, not the Node.** The request never reaches a Node, so a
-  Node that is policy-restricted still has its detail readable by a caller holding
-  a client credential. That is the point: the question is about the Server's own
-  view, and asking the Node would make the Server's view depend on the Node's
-  policy.
-- **Only the client proof is required.** There is no node proof to carry, because
-  no Node is asked anything. A caller that sends a node proof has it ignored rather
-  than rejected, so one signing path serves both surfaces.
+- **The operations and scopes half is node-sourced.** The Server does not store
+  them. A caller that sends no node proof is refused with `unauthenticated` before
+  anything is forwarded, because the Server would be pretending to know what it
+  does not.
+- **Both proofs are required.** The client proof authenticates the caller to the
+  Server; the node proof authenticates the Server's forwarded `node.detail`
+  question to the Node. The client proof binds the exact node proof header bytes,
+  so a request that carries only one of them is refused.
 - **The method is `GET`.** A detail request carries no body and changes nothing, so
   a `POST` is refused rather than answered.
 - **The payload holds no secret and no path.** No credential, no token, no scope
@@ -226,11 +231,15 @@ Rules that hold on this surface:
 - **An unknown `node_id` is `node_offline`.** The detail answers from the registry,
   so "no live connection" is the same answer the operation path gives, and a caller
   does not learn two different ways that a Node is absent.
+- **A Node refusal is relayed, not decided.** The Server does not hold the node
+  secret, so a refusal from the Node is relayed with its code rather than answered
+  with a half detail.
 
 The check order is fixed: the handler must be wired, the method must be `GET`, the
-path must name a well-formed node id, the client proof must verify, and a live
-connection must exist. The node id is checked before the proof, so a typo is
-reported as a malformed id rather than as an authentication failure.
+path must name a well-formed node id, the client proof must verify, the node proof
+must be present, and a live connection must exist. The node id is checked before
+the proofs, so a typo is reported as a malformed id rather than as an
+authentication failure.
 
 ### Headers
 
@@ -782,13 +791,17 @@ connector-server cli --server https://cloud.example:8443 \
 | `--force` | none | no | Allow `-o` to replace an existing destination file |
 | `--encrypt` | `CONNECTOR_CLI_ENCRYPT` | no | Ask the Node to seal the response payload with the node credential |
 
-### How a caller learns a scope name
+`--scope` is required on every request, and no unauthenticated API lists scopes.
+That is deliberate rather than an omission: the Node answers `denied` for a scope
+the policy does not define and for a scope without a grant alike, so a caller
+cannot probe for names. An answer that distinguished the two would let anyone
+holding a node credential enumerate the scopes on a machine they have no
+permission on.
 
-`--scope` is required on every request, and there is no API that lists scopes. That
-is deliberate rather than an omission: the Node answers `denied` for a scope the
-policy does not define and for a scope without a grant alike, so a caller cannot
-probe for names. An answer that distinguished the two would let anyone holding a
-node credential enumerate the scopes on a machine they have no permission on.
+The one authenticated path that does list them is `node.detail`: a caller who
+presents a valid node proof to the Node (through `GET /v1/nodes/{node_id}/detail`)
+receives the scope names the Node advertises, never a path. The Server still holds
+no scope list; it forwards the question and relays the answer.
 
 The names therefore come from the machine that defines them. The operator who owns
 the policy file reads them with:
@@ -844,13 +857,16 @@ Rules:
 
 ### Asking the Server what it knows about a Node
 
-`node detail` is a subcommand rather than an operation, because it is answered by
-the Server and never reaches a Node:
+`node detail` is a subcommand rather than an operation. The registration half of
+the answer is what the Server holds from the Node's hello; the operations and
+scopes half is the Node's authority, so the Server forwards that question to the
+Node over the HMAC-authenticated path:
 
 ```
 connector-server cli --server https://cloud.example:8443 \
     --node-id node_7f3a... \
     --client-credential operator-dawson.5f7k... \
+    --node-credential node_7f3a.9c2e... \
     node detail
 ```
 
@@ -859,14 +875,14 @@ connector-server cli --server https://cloud.example:8443 \
 | `--server` | `CONNECTOR_CLI_SERVER_URL` | yes | Server base URL, `http` or `https` |
 | `--node-id` | `CONNECTOR_CLI_NODE_ID` | yes | The Node whose detail is asked for |
 | `--client-credential` | `CONNECTOR_CLI_CLIENT_CREDENTIAL` | yes | `key_id.secret` the Server verifies |
+| `--node-credential` | `CONNECTOR_CLI_NODE_CREDENTIAL` | yes | `key_id.secret` the Node verifies the forwarded question with |
 | `--request-id` | none | no | Correlation id signed by the client proof; generated when absent |
 | `--json` | `CONNECTOR_CLI_JSON` | no | Print the whole response envelope instead of the fields |
 
-The subcommand takes a second, smaller flag set on purpose. `--node-credential`,
-`--scope`, `--path`, `--offset`, `--length`, `-o`, `--force` and `--encrypt` belong
-to an operation, and passing one to `node detail` is refused rather than ignored,
-because an ignored flag is a command that did something other than what it looked
-like it did.
+The subcommand takes a second, smaller flag set on purpose. `--scope`, `--path`,
+`--offset`, `--length`, `-o`, `--force` and `--encrypt` belong to an operation, and
+passing one to `node detail` is refused rather than ignored, because an ignored
+flag is a command that did something other than what it looked like it did.
 
 The printed fields are the ones the Server returned, in a fixed order, with `-`
 standing for a value the Node did not report:
@@ -887,12 +903,14 @@ scopes            project
 
 Rules:
 
-- **No node credential, no scope and no path are needed.** The Server answers from
-  its own registry, so the client credential is the only proof. A caller who holds
-  only a client credential can still read what a Node reported about itself.
+- **Both credentials are needed.** The client proof authenticates the caller to the
+  Server; the node proof authenticates the Server's forwarded `node.detail`
+  question to the Node, because the operations and scopes half is the Node's
+  authority. A caller who holds only a client credential is refused with
+  `unauthenticated` before anything is forwarded.
 - **The request is a `GET` with no body.** The client proof is signed over the
-  method, the exact request target, the absence of a body and the absence of a node
-  proof, which is the canonical form the Server reproduces.
+  method, the exact request target, the absence of a body and the node proof header
+  digest, which is the canonical form the Server reproduces.
 - **A refusal exits `1` and a rejected command line exits `2`.** The same split the
   operation path uses, so a script can branch on it without parsing the text.
 - **`--json` prints the envelope**, including the code and message, for a caller

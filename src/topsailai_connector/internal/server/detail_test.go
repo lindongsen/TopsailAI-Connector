@@ -269,8 +269,10 @@ func TestRegistryRegisterRefusesAMalformedHash(t *testing.T) {
 
 // signedDetailRequest builds a signed GET for the detail path.
 //
-// The detail carries no body and no node proof, because no node is asked anything, so
-// the canonical input binds an absent body digest and an empty node proof header.
+// The detail carries no body, but it does carry a node proof, because the operations
+// and scopes half of the answer is asked of the Node over the HMAC-authenticated
+// path. The client proof binds the exact node proof header bytes, so the two are
+// built together here rather than in each test.
 func signedDetailRequest(t *testing.T, nodeID string) *http.Request {
 	t.Helper()
 	requestID, err := security.NewRequestID()
@@ -280,6 +282,10 @@ func signedDetailRequest(t *testing.T, nodeID string) *http.Request {
 
 	request := httptest.NewRequest(http.MethodGet, OperationPathPrefix+nodeID+DetailPathSuffix, nil)
 	request.Header.Set(security.RequestIDHeader, requestID)
+	request.Header.Set("Content-Type", "application/json")
+
+	nodeAuthHeader := nodeDetailProofFor(t, nodeID, requestID)
+	request.Header.Set(security.NodeAuthHeader, nodeAuthHeader)
 
 	nonce, err := security.NewNonce()
 	if err != nil {
@@ -290,7 +296,7 @@ func signedDetailRequest(t *testing.T, nodeID string) *http.Request {
 		request.Method,
 		request.URL.RequestURI(),
 		security.BodyDigest(nil, false),
-		security.BytesDigest(nil),
+		security.BytesDigest([]byte(nodeAuthHeader)),
 		requestID,
 		timestamp,
 		nonce,
@@ -306,8 +312,42 @@ func signedDetailRequest(t *testing.T, nodeID string) *http.Request {
 	return request
 }
 
+// nodeDetailProofFor builds a well formed Node proof header for a detail request.
+//
+// The proof signs the `node.detail` operation with no scope, no path and no argv,
+// which is the canonical form the Node reproduces for this operation.
+func nodeDetailProofFor(t *testing.T, nodeID, requestID string) string {
+	t.Helper()
+	nonce, err := security.NewNonce()
+	if err != nil {
+		t.Fatalf("NewNonce() = %v", err)
+	}
+	timestamp := time.Now().UnixMilli()
+	canonical := security.CanonicalNodeOperation(
+		nodeID,
+		testNodeCredential.KeyID,
+		string(protocol.OperationNodeDetail),
+		"",
+		"",
+		0,
+		0,
+		requestID,
+		timestamp,
+		nonce,
+		false,
+	)
+	return security.FormatProof(security.Proof{
+		Scheme:      security.SchemeNode,
+		Version:     security.ProofVersion,
+		KeyID:       testNodeCredential.KeyID,
+		TimestampMS: timestamp,
+		Nonce:       nonce,
+		Signature:   security.Sign(testNodeCredential.Secret, canonical),
+	})
+}
+
 // TestHandlerDetailAnswersWithTheRegistration checks that a signed detail request
-// returns what the node reported.
+// returns what the node reported plus what the node answered.
 func TestHandlerDetailAnswersWithTheRegistration(t *testing.T) {
 	fixture := newFixture(t, false)
 	hash := security.NodeHash(security.NodeRegistration{
@@ -331,6 +371,7 @@ func TestHandlerDetailAnswersWithTheRegistration(t *testing.T) {
 	if _, _, err := fixture.registry.Register(channel); err != nil {
 		t.Fatalf("Register() = %v, want nil", err)
 	}
+	fixture.forwarder.response = protocol.Success([]byte(`{"node_id":"` + testNodeID + `","operations":["file.list","file.read"],"scopes":["project"]}`))
 
 	recorder := serve(fixture.handler, signedDetailRequest(t, testNodeID))
 	body := decodeEnvelope(t, recorder)
@@ -342,7 +383,7 @@ func TestHandlerDetailAnswersWithTheRegistration(t *testing.T) {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
 
-	var detail NodeDetail
+	var detail nodeDetailResponse
 	if err := json.Unmarshal(body.Data, &detail); err != nil {
 		t.Fatalf("decode data %q: %v", string(body.Data), err)
 	}
@@ -358,8 +399,73 @@ func TestHandlerDetailAnswersWithTheRegistration(t *testing.T) {
 	if detail.Address != "192.0.2.50" {
 		t.Fatalf("address = %q, want %q", detail.Address, "192.0.2.50")
 	}
+	if len(detail.Operations) != 2 || detail.Operations[0] != "file.list" || detail.Operations[1] != "file.read" {
+		t.Fatalf("operations = %v, want [file.list file.read]", detail.Operations)
+	}
+	if len(detail.Scopes) != 1 || detail.Scopes[0] != "project" {
+		t.Fatalf("scopes = %v, want [project]", detail.Scopes)
+	}
+
+	// The operations and scopes half is asked of the node, so the forwarder must
+	// have received one request carrying the node.detail operation.
+	forwarded, ok := fixture.forwarder.last()
+	if !ok {
+		t.Fatal("the forwarder received no request, want one node.detail")
+	}
+	if forwarded.Operation != protocol.OperationNodeDetail {
+		t.Fatalf("forwarded operation = %q, want %q", forwarded.Operation, protocol.OperationNodeDetail)
+	}
+	if forwarded.NodeID != testNodeID {
+		t.Fatalf("forwarded node id = %q, want %q", forwarded.NodeID, testNodeID)
+	}
+	if forwarded.NodeAuth.KeyID != testNodeCredential.KeyID {
+		t.Fatalf("forwarded node proof key id = %q, want %q", forwarded.NodeAuth.KeyID, testNodeCredential.KeyID)
+	}
+}
+
+// TestHandlerDetailRefusesAMissingNodeProof checks that the detail is not answered
+// from the registry alone.
+//
+// The operations and scopes half is the node's authority, so a request carrying no
+// node proof is refused before anything is forwarded. A server that answered the
+// registration half alone would be pretending to know what it does not.
+func TestHandlerDetailRefusesAMissingNodeProof(t *testing.T) {
+	fixture := newFixture(t, false)
+	if _, _, err := fixture.registry.Register(&fakeChannel{nodeID: testNodeID}); err != nil {
+		t.Fatalf("Register() = %v, want nil", err)
+	}
+
+	request := signedDetailRequest(t, testNodeID)
+	request.Header.Del(security.NodeAuthHeader)
+
+	recorder := serve(fixture.handler, request)
+	body := decodeEnvelope(t, recorder)
+
+	if body.Code != protocol.CodeUnauthenticated {
+		t.Fatalf("code = %v, want unauthenticated", body.Code)
+	}
 	if fixture.forwarder.count() != 0 {
-		t.Fatalf("forwarded %d requests, want 0: the detail is answered by the server", fixture.forwarder.count())
+		t.Fatalf("forwarded %d requests, want 0", fixture.forwarder.count())
+	}
+}
+
+// TestHandlerDetailRelaysANodeRefusal checks that a node refusal is relayed rather
+// than answered with a half detail.
+func TestHandlerDetailRelaysANodeRefusal(t *testing.T) {
+	fixture := newFixture(t, false)
+	if _, _, err := fixture.registry.Register(&fakeChannel{nodeID: testNodeID}); err != nil {
+		t.Fatalf("Register() = %v, want nil", err)
+	}
+	fixture.forwarder.response = protocol.Failure(protocol.CodeUnauthenticated)
+
+	recorder := serve(fixture.handler, signedDetailRequest(t, testNodeID))
+	body := decodeEnvelope(t, recorder)
+
+	if body.Code != protocol.CodeUnauthenticated {
+		t.Fatalf("code = %v, want unauthenticated", body.Code)
+	}
+	if len(body.Data) != 0 {
+		t.Fatalf("a refusal carried data: %s", body.Data)
 	}
 }
 
@@ -420,6 +526,17 @@ func TestHandlerDetailRefusesAMalformedNodeID(t *testing.T) {
 
 	if body.Code != protocol.CodeInvalidArgument {
 		t.Fatalf("code = %v, want invalid_argument", body.Code)
+	}
+}
+
+// TestMergeNodeDetailRefusesAMismatchedNodeID checks that an answer from a different
+// node is refused rather than merged.
+func TestMergeNodeDetailRefusesAMismatchedNodeID(t *testing.T) {
+	detail := NodeDetail{NodeID: testNodeID}
+
+	_, err := mergeNodeDetail(detail, []byte(`{"node_id":"node_other","operations":[],"scopes":[]}`))
+	if err == nil {
+		t.Fatal("mergeNodeDetail accepted an answer for a different node id")
 	}
 }
 

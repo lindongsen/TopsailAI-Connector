@@ -1,15 +1,15 @@
 // This file implements the `node detail` subcommand, which asks the Server what it
 // knows about one Node.
 //
-// It is a subcommand rather than an operation because it is answered by the Server
-// from its own registry and never reaches a Node. Folding it into the operation
-// vocabulary would make it something a Node's policy has to grant and something the
-// Server would have to forward, and neither is true.
+// The registration half of the answer is what the Server holds from the Node's
+// hello. The operations and scopes half is the Node's authority, so the Server
+// forwards that question to the Node over the HMAC-authenticated path and the
+// caller must supply a node credential for the proof the Server relays.
 //
 // The subcommand is dispatched before the operation arguments are parsed, because
-// the operation parser requires a node credential, a scope and a path, and a detail
-// query has none of those. Parsing first would make `node detail` fail on a missing
-// scope, which is the one case where the caller has not yet learned what to supply.
+// the operation parser requires a scope and a path, and a detail query has none of
+// those. Parsing first would make `node detail` fail on a missing scope, which is
+// the one case where the caller has not yet learned what to supply.
 package cli
 
 import (
@@ -31,12 +31,14 @@ const nodeDetailSubcommand = "detail"
 // nodeDetailOptions is everything one `node detail` invocation needs.
 //
 // It is a separate type from Options because the two share almost nothing: a detail
-// query needs a server, a client credential and a node id, and it needs none of the
-// operation fields. A shared type would make every field optional for one caller and
-// required for the other, which is how a required field stops being checked.
+// query needs a server, a client credential, a node credential and a node id, and it
+// needs none of the operation fields. A shared type would make every field optional
+// for one caller and required for the other, which is how a required field stops
+// being checked.
 type nodeDetailOptions struct {
 	ServerURL        string
 	ClientCredential security.Credential
+	NodeCredential   security.Credential
 	NodeID           string
 	RequestID        string
 	JSON             bool
@@ -51,14 +53,16 @@ type nodeDetailOptions struct {
 // is told it does not apply, rather than left to wonder whether it took effect.
 //
 // The environment is read through the same lookup the operation path uses, so
-// CONNECTOR_CLI_SERVER_URL, CONNECTOR_CLI_CLIENT_CREDENTIAL, CONNECTOR_CLI_NODE_ID
-// and CONNECTOR_CLI_REQUEST_ID work here exactly as they do there.
+// CONNECTOR_CLI_SERVER_URL, CONNECTOR_CLI_CLIENT_CREDENTIAL,
+// CONNECTOR_CLI_NODE_CREDENTIAL, CONNECTOR_CLI_NODE_ID and CONNECTOR_CLI_REQUEST_ID
+// work here exactly as they do there.
 func parseNodeDetailArguments(arguments []string, lookup func(string) string) (nodeDetailOptions, bool, error) {
 	set := flag.NewFlagSet(nodeDetailCommand+" "+nodeDetailSubcommand, flag.ContinueOnError)
 	set.SetOutput(io.Discard)
 
 	server := set.String("server", "", "Server base URL")
 	clientCredential := set.String("client-credential", "", "client credential in key_id.secret form")
+	nodeCredential := set.String("node-credential", "", "node credential in key_id.secret form")
 	nodeID := set.String("node-id", "", "node id to describe")
 	requestID := set.String("request-id", "", "correlation id signed by the client proof")
 	jsonOutput := set.Bool("json", false, "print the whole response envelope as JSON")
@@ -87,6 +91,7 @@ func parseNodeDetailArguments(arguments []string, lookup func(string) string) (n
 
 	serverValue := firstNonEmpty(*server, lookup(EnvServerURL))
 	credentialValue := firstNonEmpty(*clientCredential, lookup(EnvClientCredential))
+	nodeCredentialValue := firstNonEmpty(*nodeCredential, lookup(EnvNodeCredential))
 	nodeIDValue := firstNonEmpty(*nodeID, lookup(EnvNodeID))
 	requestIDValue := firstNonEmpty(*requestID, lookup(EnvRequestID))
 
@@ -112,6 +117,9 @@ func parseNodeDetailArguments(arguments []string, lookup func(string) string) (n
 	if credentialValue == "" {
 		return nodeDetailOptions{}, false, fmt.Errorf("%w: --client-credential or %s is required", ErrUsage, EnvClientCredential)
 	}
+	if nodeCredentialValue == "" {
+		return nodeDetailOptions{}, false, fmt.Errorf("%w: --node-credential or %s is required", ErrUsage, EnvNodeCredential)
+	}
 	if nodeIDValue == "" {
 		return nodeDetailOptions{}, false, fmt.Errorf("%w: --node-id or %s is required", ErrUsage, EnvNodeID)
 	}
@@ -120,10 +128,15 @@ func parseNodeDetailArguments(arguments []string, lookup func(string) string) (n
 	if err != nil {
 		return nodeDetailOptions{}, false, fmt.Errorf("%w: --client-credential %v", ErrUsage, err)
 	}
+	nodeParsed, err := security.ParseCredential(nodeCredentialValue)
+	if err != nil {
+		return nodeDetailOptions{}, false, fmt.Errorf("%w: --node-credential %v", ErrUsage, err)
+	}
 
 	return nodeDetailOptions{
 		ServerURL:        serverValue,
 		ClientCredential: parsed,
+		NodeCredential:   nodeParsed,
 		NodeID:           nodeIDValue,
 		RequestID:        requestIDValue,
 		JSON:             jsonValue,
@@ -173,7 +186,7 @@ func runNodeDetail(program string, arguments []string, lookup func(string) strin
 	}
 
 	client := &Client{}
-	envelope, err := client.SendNodeDetail(options.ClientCredential, options.ServerURL, options.NodeID, options.RequestID)
+	envelope, err := client.SendNodeDetail(options.ClientCredential, options.NodeCredential, options.ServerURL, options.NodeID, options.RequestID)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", program, err)
 		if errors.Is(err, ErrUsage) {
@@ -240,29 +253,33 @@ func writeDetailField(builder *strings.Builder, key, value string) {
 func nodeDetailHelpText(program string) string {
 	return fmt.Sprintf(`usage: %s %s %s [FLAGS]
 
-Ask the Server what it knows about one Node. The answer is the information the
-Node reported when it registered, plus what the Server itself observed. It is
-answered by the Server from its own registry and never reaches the Node, so the
-Node does not have to be reachable for the query to be built.
+Ask the Server what it knows about one Node. The registration half of the answer
+is what the Server holds from the Node's hello. The operations and scopes half is
+the Node's authority, so the Server forwards that question to the Node over the
+HMAC-authenticated path and the Node must be reachable and must accept the node
+credential.
 
 FLAGS
   --server URL              Server base URL, or %s
   --client-credential CRED  client credential in key_id.secret form, or %s
+  --node-credential CRED    node credential in key_id.secret form, or %s
   --node-id ID              node id to describe, or %s
   --request-id ID           correlation id signed by the client proof, or %s
   --json                    print the whole response envelope as JSON
   -h, --help                print this help and exit 0
   -v, --version             print the build version and exit 0
 
-Only the client credential is needed. A detail query carries no node proof,
-because no Node is asked anything, so --node-credential, --scope, --path,
+Both credentials are needed. The client proof authenticates the caller to the
+Server; the node proof authenticates the Server's forwarded question to the Node,
+because the operations and scopes half is the Node's authority. --scope, --path,
 --offset, --length, --arg, -o, --force and --encrypt do not apply here and are
 refused rather than ignored.
 
 EXIT STATUS
   0  the detail was printed
-  1  the request ran and the Server refused it, or the answer could not be read
+  1  the request ran and the Server or the Node refused it, or the answer could
+     not be read
   2  the command line was refused before anything was sent
 
-`, program, nodeDetailCommand, nodeDetailSubcommand, EnvServerURL, EnvClientCredential, EnvNodeID, EnvRequestID)
+`, program, nodeDetailCommand, nodeDetailSubcommand, EnvServerURL, EnvClientCredential, EnvNodeCredential, EnvNodeID, EnvRequestID)
 }

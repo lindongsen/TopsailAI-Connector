@@ -59,6 +59,7 @@ func TestOperationEnabled(t *testing.T) {
 		{operation: OperationFileStat, enabled: true},
 		{operation: OperationFileWrite, enabled: false},
 		{operation: OperationCommandExec, enabled: true},
+		{operation: OperationNodeDetail, enabled: true},
 	}
 
 	for _, testCase := range cases {
@@ -84,7 +85,7 @@ func TestOperationEnabledUnknown(t *testing.T) {
 func TestOperationValidate(t *testing.T) {
 	declared := []Operation{
 		OperationFileRead, OperationFileWrite, OperationFileList,
-		OperationFileStat, OperationCommandExec,
+		OperationFileStat, OperationCommandExec, OperationNodeDetail,
 	}
 	for _, operation := range declared {
 		if err := operation.Validate(); err != nil {
