@@ -340,10 +340,15 @@ func validateScopeMapping(name string, path string, configDir string, allowFiles
 
 	info, err := os.Lstat(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			// The directory is absent. The scope stays defined and refuses every
-			// request; the comment above states why each remaining rule is
-			// skipped rather than applied to a path that is not there.
+		if isUnavailablePath(err) {
+			// The path is absent or its device is not ready. The scope stays
+			// defined and refuses every request; the comment above states why
+			// each remaining rule is skipped rather than applied to a path that
+			// is not there. On Windows a drive letter compiled into a stateless
+			// policy may name a device that is present in the letter map but has
+			// no media behind it (ERROR_NOT_READY), which is the same "not usable
+			// right now" condition as a directory that has not been created yet,
+			// so it is tolerated here instead of refusing startup.
 			return true, nil
 		}
 		return false, fmt.Errorf("scope %q: stat %q: %w", name, path, err)
