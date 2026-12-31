@@ -11,7 +11,11 @@ import (
 )
 
 // detailEnvelope is a well-formed success answer for a node detail query.
-const detailEnvelope = `{"code":0,"message":"success","data":{"node_id":"` + "node_ysj64hfylk2ke3aui65fygln2e" + `","hash":"hash_0123456789abcdef","hostname":"build-01","hostname_source":"host","address":"192.0.2.10","address_source":"address","started_at_ms":1700000000000,"connected_since_ms":1700000001000,"generation":1,"operations":["file.list"],"scopes":["project"]},"request_id":"req_1","timestamp":1700000002000}`
+const detailEnvelope = `{"code":0,"message":"success","data":{"node_id":"` + "node_ysj64hfylk2ke3aui65fygln2e" + `","hash":"hash_0123456789abcdef","hostname":"build-01","hostname_source":"host","address":"192.0.2.10","address_source":"address","started_at_ms":1700000000000,"connected_since_ms":1700000001000,"generation":1,"node_state":"answered","operations":["file.list"],"scopes":["project"]},"request_id":"req_1","timestamp":1700000002000}`
+
+// unavailableDetailEnvelope is the answer for a Node that does not implement
+// node.detail: the registration half is filled and the node-sourced half is absent.
+const unavailableDetailEnvelope = `{"code":0,"message":"success","data":{"node_id":"` + "node_ysj64hfylk2ke3aui65fygln2e" + `","hostname":"build-01","hostname_source":"host","address":"192.0.2.10","address_source":"address","started_at_ms":1700000000000,"connected_since_ms":1700000001000,"generation":1,"node_state":"unavailable"},"request_id":"req_1","timestamp":1700000002000}`
 
 // TestIsNodeDetailCommandRecognisesTheSubcommand checks the dispatch predicate.
 //
@@ -319,6 +323,35 @@ func TestRunNodeDetailPrintsTheDetail(t *testing.T) {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout does not contain %q: %s", want, stdout.String())
 		}
+	}
+}
+
+// TestRunNodeDetailPrintsAnUnavailableNodeHalf checks the answer for a Node that
+// does not implement node.detail.
+//
+// The registration half is printed and the node-sourced half is reported as
+// unavailable, so an operator can tell an old Node from a Node with nothing to
+// report. The command still exits 0, because the Server answered the detail.
+func TestRunNodeDetailPrintsAnUnavailableNodeHalf(t *testing.T) {
+	server, _ := newRecordingServer(t, http.StatusOK, unavailableDetailEnvelope)
+
+	var stdout, stderr bytes.Buffer
+	status := RunAs("connector-cli", []string{
+		"node", "detail",
+		"--server", server.URL,
+		"--client-credential", "operator.client-secret-0123456789abcdefghij",
+		"--node-credential", "node_ysj64hfylk2ke3aui65fygln2e.node-secret-0123456789abcdefghij",
+		"--node-id", "node_ysj64hfylk2ke3aui65fygln2e",
+	}, func(string) string { return "" }, &stdout, &stderr)
+
+	if status != 0 {
+		t.Fatalf("status = %d, want 0; stderr = %s", status, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "unavailable") {
+		t.Errorf("stdout does not report the node-sourced half as unavailable: %s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "build-01") {
+		t.Errorf("stdout does not print the registration half: %s", stdout.String())
 	}
 }
 

@@ -603,6 +603,10 @@ type NodeDetail struct {
 	ConnectedSince int64    `json:"connected_since_ms"`
 	Operations     []string `json:"operations,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
+	// NodeState is `answered` when the Node answered the node-sourced half and
+	// `unavailable` when it did not, because it does not implement `node.detail`.
+	// It is always present, so an absent operations list is not read as an empty one.
+	NodeState string `json:"node_state"`
 }
 
 // detailRequest builds the signed request for a node detail.

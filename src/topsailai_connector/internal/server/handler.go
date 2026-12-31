@@ -442,10 +442,12 @@ const DetailPathSuffix = "/detail"
 //   - The operations and scopes half comes from the Node, over the HMAC path. The
 //     Server stores neither, so it cannot answer for them and does not pretend to.
 //
-// A Node that refuses the detail is refused as a whole: the caller asked for the
-// Node's detail and a half answer would read as a Node with nothing to report. The
-// Node's refusal code is relayed unchanged, so a caller can tell "the credential was
-// rejected" from "the Node is offline".
+// A Node that does not implement `node.detail` answers `unsupported_operation`.
+// That is a version gap rather than a refusal of this caller, so the Server answers
+// the registration half it holds and reports the node-sourced half as unavailable,
+// instead of hiding the registration half behind a refusal. Every other refusal is
+// relayed as a whole with its code unchanged, so a caller can tell "the credential
+// was rejected" from "the Node is offline".
 func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request) {
 	requestID := requestIDOf(request)
 
@@ -512,8 +514,19 @@ func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	if !response.Succeeded() {
-		h.refuse(writer, requestID, response.Code, "the node refused the detail")
-		return
+		if response.Code != protocol.CodeUnsupportedOperation {
+			h.refuse(writer, requestID, response.Code, "the node refused the detail")
+			return
+		}
+		// The Node predates `node.detail`, so it cannot answer the node-sourced half.
+		// The registration half is the Server's own observation and is still answered,
+		// with the node-sourced half reported as unavailable.
+		h.logger.Warn("connector-server answered the registration half only",
+			"request_id", requestID,
+			"node_id", nodeID,
+			"code", response.Code.Name(),
+			"reason", "the node does not implement node.detail",
+		)
 	}
 
 	detail, ok := h.registry.Detail(nodeID)
@@ -522,10 +535,15 @@ func (h *Handler) ServeDetail(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	merged, err := mergeNodeDetail(detail, response.Data)
-	if err != nil {
-		h.refuse(writer, requestID, protocol.CodeInternal, "the node detail could not be merged")
-		return
+	var merged nodeDetailResponse
+	if response.Succeeded() {
+		merged, err = mergeNodeDetail(detail, response.Data)
+		if err != nil {
+			h.refuse(writer, requestID, protocol.CodeInternal, "the node detail could not be merged")
+			return
+		}
+	} else {
+		merged = registrationDetail(detail)
 	}
 
 	payload, err := json.Marshal(merged)
@@ -554,6 +572,19 @@ type nodeDetailAnswer struct {
 	Scopes     []string `json:"scopes"`
 }
 
+// NodeStateAnswered and NodeStateUnavailable are the two values of node_state.
+//
+// The field is always present, because `operations` and `scopes` are omitted when
+// empty: without it a caller could not tell "the Node answered with no operations"
+// from "the Node did not answer at all".
+const (
+	// NodeStateAnswered means the Node answered the node-sourced half.
+	NodeStateAnswered = "answered"
+	// NodeStateUnavailable means the Node did not answer the node-sourced half,
+	// because it does not implement `node.detail`.
+	NodeStateUnavailable = "unavailable"
+)
+
 // nodeDetailResponse is the payload the detail surface answers with.
 //
 // It is the registration half plus the node-sourced half, and it is a separate type
@@ -572,6 +603,7 @@ type nodeDetailResponse struct {
 	AddressSource  string   `json:"address_source,omitempty"`
 	Generation     uint64   `json:"generation"`
 	ConnectedSince int64    `json:"connected_since_ms"`
+	NodeState      string   `json:"node_state"`
 	Operations     []string `json:"operations,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
 }
@@ -605,9 +637,31 @@ func mergeNodeDetail(detail NodeDetail, data []byte) (nodeDetailResponse, error)
 		AddressSource:  detail.AddressSource,
 		Generation:     detail.Generation,
 		ConnectedSince: detail.ConnectedSinceMS,
+		NodeState:      NodeStateAnswered,
 		Operations:     answer.Operations,
 		Scopes:         answer.Scopes,
 	}, nil
+}
+
+// registrationDetail answers the registration half alone.
+//
+// It is used when the Node does not implement `node.detail`, so the node-sourced
+// half is unavailable rather than empty: the state field says so, and operations
+// and scopes are absent rather than an empty list that would read as a Node with
+// nothing to report.
+func registrationDetail(detail NodeDetail) nodeDetailResponse {
+	return nodeDetailResponse{
+		NodeID:         detail.NodeID,
+		Hash:           detail.Hash,
+		Hostname:       detail.Hostname,
+		Address:        detail.Address,
+		StartedAtMS:    detail.StartedAtMS,
+		HostnameSource: detail.HostnameSource,
+		AddressSource:  detail.AddressSource,
+		Generation:     detail.Generation,
+		ConnectedSince: detail.ConnectedSinceMS,
+		NodeState:      NodeStateUnavailable,
+	}
 }
 
 // nodeIDFromDetailPath extracts the node id from the detail path.

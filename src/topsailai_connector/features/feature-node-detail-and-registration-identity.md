@@ -49,6 +49,11 @@ takes a SHA-256 hash of those values, and sends the hash together with them in t
   operations and scopes half is the Node's authority, so the Server forwards a
   `node.detail` question to the Node over the HMAC-authenticated path and merges
   the answer. The Server stores neither half.
+- A Node built before `node.detail` answers `unsupported_operation`. That is a
+  version gap rather than a refusal of the caller, so the Server answers the
+  registration half it holds and reports the node-sourced half as unavailable:
+  `node_state` is `unavailable`, and `operations` and `scopes` are absent rather
+  than empty. Every other Node refusal is still relayed as a whole.
 - Both proofs are required. The client proof authenticates the caller to the
   Server; the node proof authenticates the forwarded question to the Node. A
   request with no node proof is refused with `unauthenticated` before anything is

@@ -206,8 +206,9 @@ The response payload:
 | `address_source` | string | `address` when read, `start_time` when substituted |
 | `generation` | uint64 | The registry generation that installed this connection |
 | `connected_since_ms` | int64 | When the Server accepted this connection |
-| `operations` | string[] | What the Node answered, node-sourced |
-| `scopes` | string[] | Scope **names** the Node answered, node-sourced, never paths |
+| `node_state` | string | `answered` when the Node answered the node-sourced half, `unavailable` when it did not |
+| `operations` | string[] | What the Node answered, node-sourced; absent when `node_state` is `unavailable` |
+| `scopes` | string[] | Scope **names** the Node answered, node-sourced, never paths; absent when `node_state` is `unavailable` |
 
 Rules that hold on this surface:
 
@@ -233,14 +234,17 @@ Rules that hold on this surface:
   does not learn two different ways that a Node is absent.
 - **A Node refusal is relayed, not decided.** The Server does not hold the node
   secret, so a refusal from the Node is relayed with its code rather than answered
-  with a half detail.
+  with a half detail. A Node answering `unauthenticated` is refused as a whole, so a
+  credential refusal is never softened into a partial answer.
 - **A Node built before `node.detail` answers `unsupported_operation`.** The
   operation is part of the wire vocabulary, so a Node that does not implement it
-  refuses it the same way it refuses any unimplemented operation, and the Server
-  relays that code. The whole detail is refused rather than answered in half,
-  because a half answer would read as a Node with nothing to report. The upgrade
-  order is therefore Server first, then each Node; the gap is recorded in
-  `issues/issue-node-detail-refused-by-an-older-node.md`.
+  refuses it the same way it refuses any unimplemented operation. That is a version
+  gap rather than a refusal of the caller, so the Server answers the registration
+  half it holds and reports the node-sourced half as unavailable: `node_state` is
+  `unavailable`, and `operations` and `scopes` are absent rather than empty. The
+  Server log names the Node as the one that did not answer. The upgrade order is
+  therefore Server first, then each Node; the gap is recorded in
+  `issues/done/issue-node-detail-refused-by-an-older-node.md`.
 
 The check order is fixed: the handler must be wired, the method must be `GET`, the
 path must name a well-formed node id, the client proof must verify, the node proof
@@ -904,6 +908,7 @@ hostname_source   host
 address_source    address
 generation        3
 connected_since_ms 1767139260000
+node_state        answered
 operations        file.list,file.stat,file.read
 scopes            project
 ```

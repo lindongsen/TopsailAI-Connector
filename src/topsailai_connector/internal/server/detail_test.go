@@ -405,6 +405,9 @@ func TestHandlerDetailAnswersWithTheRegistration(t *testing.T) {
 	if len(detail.Scopes) != 1 || detail.Scopes[0] != "project" {
 		t.Fatalf("scopes = %v, want [project]", detail.Scopes)
 	}
+	if detail.NodeState != NodeStateAnswered {
+		t.Fatalf("node_state = %q, want %q", detail.NodeState, NodeStateAnswered)
+	}
 
 	// The operations and scopes half is asked of the node, so the forwarder must
 	// have received one request carrying the node.detail operation.
@@ -469,11 +472,25 @@ func TestHandlerDetailRelaysANodeRefusal(t *testing.T) {
 	}
 }
 
-// TestHandlerDetailRelaysAnUnsupportedOperationFromAnOlderNode checks that a Node
-// built before node.detail refuses the whole detail rather than answering in half.
-func TestHandlerDetailRelaysAnUnsupportedOperationFromAnOlderNode(t *testing.T) {
+// TestHandlerDetailAnswersTheRegistrationHalfForAnOlderNode checks that a Node
+// built before node.detail still yields the registration half.
+//
+// The Node answers unsupported_operation because it does not implement the
+// operation, which is a version gap rather than a refusal of this caller. The
+// Server answers what it observed and reports the node-sourced half as unavailable,
+// so the operator keeps the registration half instead of losing it behind a refusal.
+func TestHandlerDetailAnswersTheRegistrationHalfForAnOlderNode(t *testing.T) {
 	fixture := newFixture(t, false)
-	if _, _, err := fixture.registry.Register(&fakeChannel{nodeID: testNodeID}); err != nil {
+	channel := &detailChannel{
+		fakeChannel: fakeChannel{nodeID: testNodeID},
+		reported: security.NodeRegistration{
+			NodeID:      testNodeID,
+			Hostname:    "build-host",
+			Address:     "192.0.2.50",
+			StartedAtMS: 1767139200000,
+		},
+	}
+	if _, _, err := fixture.registry.Register(channel); err != nil {
 		t.Fatalf("Register() = %v, want nil", err)
 	}
 	fixture.forwarder.response = protocol.Failure(protocol.CodeUnsupportedOperation)
@@ -481,11 +498,41 @@ func TestHandlerDetailRelaysAnUnsupportedOperationFromAnOlderNode(t *testing.T) 
 	recorder := serve(fixture.handler, signedDetailRequest(t, testNodeID))
 	body := decodeEnvelope(t, recorder)
 
-	if body.Code != protocol.CodeUnsupportedOperation {
-		t.Fatalf("code = %v, want unsupported_operation", body.Code)
+	if body.Code != protocol.CodeSuccess {
+		t.Fatalf("code = %v, want success", body.Code)
 	}
-	if len(body.Data) != 0 {
-		t.Fatalf("a refusal carried data: %s", body.Data)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+
+	var detail nodeDetailResponse
+	if err := json.Unmarshal(body.Data, &detail); err != nil {
+		t.Fatalf("decode data %q: %v", string(body.Data), err)
+	}
+	if detail.NodeID != testNodeID {
+		t.Fatalf("node id = %q, want %q", detail.NodeID, testNodeID)
+	}
+	if detail.Hostname != "build-host" {
+		t.Fatalf("hostname = %q, want %q", detail.Hostname, "build-host")
+	}
+	if detail.Address != "192.0.2.50" {
+		t.Fatalf("address = %q, want %q", detail.Address, "192.0.2.50")
+	}
+	if detail.ConnectedSince <= 0 {
+		t.Fatalf("connected_since_ms = %d, want a positive value", detail.ConnectedSince)
+	}
+	if detail.NodeState != NodeStateUnavailable {
+		t.Fatalf("node_state = %q, want %q", detail.NodeState, NodeStateUnavailable)
+	}
+	if detail.Operations != nil || detail.Scopes != nil {
+		t.Fatalf("operations/scopes = %v/%v, want absent", detail.Operations, detail.Scopes)
+	}
+
+	// The log names the Node as the one that did not answer, so an operator can tell
+	// an old Node from a refused credential without reading the Node's own log.
+	logged := fixture.logs.String()
+	if !strings.Contains(logged, testNodeID) {
+		t.Fatalf("log does not name the node: %s", logged)
 	}
 }
 

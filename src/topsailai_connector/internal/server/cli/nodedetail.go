@@ -236,6 +236,7 @@ func formatNodeDetail(detail NodeDetail) string {
 	writeDetailField(&builder, "started_at_ms", fmt.Sprintf("%d", detail.StartedAtMS))
 	writeDetailField(&builder, "connected_since_ms", fmt.Sprintf("%d", detail.ConnectedSince))
 	writeDetailField(&builder, "generation", fmt.Sprintf("%d", detail.Generation))
+	writeDetailField(&builder, "node_state", detail.NodeState)
 	writeDetailField(&builder, "operations", strings.Join(detail.Operations, " "))
 	writeDetailField(&builder, "scopes", strings.Join(detail.Scopes, " "))
 	return builder.String()

@@ -72,7 +72,7 @@ runs.
 | TC-NID-55 | A valid client proof and no node proof | Send the request | Refused as unauthenticated before anything is forwarded, because the operations and scopes half is the Node's authority | `internal/server` |
 | TC-NID-56 | A valid client proof and a node proof the Node refuses | Send the request | The Node's refusal is relayed with its code, and no half detail is returned | `internal/server` |
 | TC-NID-57 | A node answer naming a different node id | Merge the answer | Refused, because an answer from another node is not this node's detail | `internal/server` |
-| TC-NID-60 | A Node built before `node.detail` answers `unsupported_operation` | Send the request | The whole detail is refused with `unsupported_operation`, and the Server log names the Node as the refuser | `internal/server` |
+| TC-NID-60 | A Node built before `node.detail` answers `unsupported_operation` | Send the request | `code` `0` with the registration half filled, `node_state` `unavailable`, `operations` and `scopes` absent rather than empty, and the Server log names the Node as the one that did not answer | `internal/server` |
 | TC-NID-61 | A Node answering `unauthenticated` to `node.detail` | Send the request | The refusal is relayed as a whole, so a credential refusal is not softened into a partial answer | `internal/server` |
 
 ## The CLI command

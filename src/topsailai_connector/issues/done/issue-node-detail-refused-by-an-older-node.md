@@ -1,9 +1,10 @@
 ---
 maintainer: AI
 author: DawsonLin
-status: open
+status: fixed
 severity: medium
 created: 2026-12-31
+fixed: 2026-12-31
 ---
 
 # `node detail` is refused outright by a Node built before `node.detail`
@@ -76,3 +77,48 @@ changes the detail contract, so it needs a decision before implementation.
   credential refusal is not softened into a partial answer.
 - `docs/API.md` and `docs/cases/TestCase_node-detail-and-registration-identity.md`
   must state the behaviour for a Node that does not implement `node.detail`.
+
+## Resolution
+
+Fixed on 2026-12-31 by taking option 2, approved by the human on 2026-12-31 16:05
+("1075 同意推荐"). A Node answering `unsupported_operation` to `node.detail` is a
+version gap rather than a refusal of the caller, so the Server now answers the
+registration half it holds and reports the node-sourced half as unavailable.
+
+- `internal/server/handler.go`: `ServeDetail` takes the partial path only when the
+  Node's code is `unsupported_operation`. Every other refusal (`unauthenticated`,
+  `denied`, `node_timeout`, …) is still relayed as a whole with its code unchanged,
+  so a credential refusal is never softened into a partial answer. The partial path
+  logs a warning naming the node id, the code and the reason.
+- The answer shape gains `node_state`, always present, with the values `answered`
+  and `unavailable`. `operations` and `scopes` stay `omitempty`, so on the partial
+  path they are absent rather than an empty list that would read as a Node with
+  nothing to report. `registrationDetail` builds that answer from the registry.
+- `internal/server/cli/client.go` and `internal/server/cli/nodedetail.go`: the CLI
+  decodes and prints `node_state` between `generation` and `operations`.
+
+### Tests added
+
+| Test | Property |
+|---|---|
+| `TestHandlerDetailAnswersTheRegistrationHalfForAnOlderNode` | `unsupported_operation` yields `code` `0`, HTTP 200, the registration half filled, `node_state` `unavailable`, `operations`/`scopes` absent, and the log naming the node |
+| `TestHandlerDetailAnswersWithTheRegistration` | a normal answer carries `node_state` `answered` |
+| `TestHandlerDetailRelaysANodeRefusal` | an `unauthenticated` refusal is still relayed as a whole |
+| `TestRunNodeDetailPrintsAnUnavailableNodeHalf` | the CLI prints the registration half and reports the node-sourced half as unavailable, exit `0` |
+
+### Documentation updated
+
+- `docs/API.md`: the payload table gains `node_state` and states that `operations`
+  and `scopes` are absent when it is `unavailable`; the rules state the version-gap
+  behaviour and that every other refusal is relayed whole; the printed-fields
+  example gains `node_state`.
+- `docs/cases/TestCase_node-detail-and-registration-identity.md`: `TC-NID-60`
+  rewritten for the partial answer; `TC-NID-61` keeps the whole refusal for
+  `unauthenticated`.
+- `docs/cases/README.md`: the `TC-NID-` count and the total were corrected.
+- `features/feature-node-detail-and-registration-identity.md`: the behaviour bullet
+  for a Node built before `node.detail`.
+
+### Verification
+
+`gofmt -l` clean on the changed files, `go vet ./...` clean, `go test ./...` green.
