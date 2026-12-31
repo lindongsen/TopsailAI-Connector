@@ -5,8 +5,9 @@ author: DawsonLin
 
 # Adversarial Cases: The Path Fence
 
-The fence is the only real security boundary in a read-only system. Every case here
-is an attempt to read a file outside a scope, and every one must be refused.
+The fence is the only real security boundary for the file operations. Every case here
+is an attempt to reach a file outside a scope, by reading or by writing, and every
+one must be refused.
 
 ## Setup
 

@@ -75,8 +75,8 @@ SUBCOMMANDS
         the arrangement: it signs one request with a client credential and a node
         credential, names the Node it wants, and prints the result.
 
-        The operations are file.list, file.stat and file.read. file.write and
-        command.exec are refused in this version.
+        The operations are file.list, file.stat, file.read, file.write and
+        command.exec. Each one needs its permission on the scope.
 
         Run {{program}} help cli for the flags, the environment variables and the
         exit statuses. That page is complete for running a request, and it is not
@@ -334,8 +334,8 @@ DESCRIPTION
   place a scope and a permission are granted, so a request for an operation the policy
   does not grant is refused no matter which credential the caller holds.
 
-  The operations are file.list, file.stat and file.read. file.write and command.exec
-  are refused in this version.
+  The operations are file.list, file.stat, file.read, file.write and command.exec.
+  Each one needs its permission on the scope.
 
   This subcommand is the same implementation as the standalone connector-cli binary,
   so either one works. This page lists the flags needed to run a request. The
@@ -369,6 +369,12 @@ FLAGS
         A path relative to the scope root. Required for file.stat and file.read; use
         an empty value to address the scope root for file.list.
         Environment: CONNECTOR_CLI_PATH
+
+  --data VALUE
+        The bytes to write for file.write, taken exactly as given. An empty value
+        writes zero bytes and truncates the file. The payload is capped at 256 KiB
+        and is refused for every other operation. There is no environment variable
+        for it, because a payload is bytes rather than a value.
 
   --offset N, --length N
         Read part of a file. Default 0, which means from the start and to the end.
@@ -438,6 +444,10 @@ EXAMPLES
   Read a file into a local file:
 
     {{program}} cli --scope project --path big.log -o ./big.log file.read
+
+  Replace a file with new content:
+
+    {{program}} cli --scope project --path notes.md --data "hello" file.write
 
   Every value can come from the environment instead, so a script can export them
   once:

@@ -141,13 +141,17 @@ func (d *Dispatcher) authorize(request protocol.Request) (*Scope, security.Secre
 	// A field that only another operation uses is refused, so a request cannot carry a
 	// command beside a read and have the command silently ignored. The rule is
 	// operation-aware rather than a blanket refusal: `argv` belongs to `command.exec`
-	// and `data` belongs to `file.write`, which this version does not implement.
+	// and `data` belongs to `file.write`.
 	//
 	// The check runs before authorization so a malformed request is refused as
 	// malformed rather than as denied, which keeps a shape error from looking like a
 	// policy decision.
-	if len(request.Data) > 0 {
-		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request carries a data field, which no enabled operation uses"), false
+	//
+	// An empty `data` on a write is legal and means "write zero bytes", which is how a
+	// caller truncates a file. It is therefore the presence of a payload on the wrong
+	// operation that is refused, not the presence of the field.
+	if len(request.Data) > 0 && request.Operation != protocol.OperationFileWrite {
+		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request carries a data field, which only file.write uses"), false
 	}
 	if len(request.Argv) > 0 && request.Operation != protocol.OperationCommandExec {
 		return nil, "", d.refuse(request, protocol.CodeInvalidArgument, "request carries an argv field, which only command.exec uses"), false
@@ -317,6 +321,15 @@ func (d *Dispatcher) verifyNodeProof(request protocol.Request, nodeID string, cr
 	if request.Operation == protocol.OperationCommandExec {
 		argv = request.Argv
 	}
+	// The payload digest is bound only for `file.write`, for the same reason and with
+	// the same consequence: every other operation's canonical form is unchanged, and a
+	// write's content is inside the signature. Without the binding a relay could
+	// replace the bytes of a write while the proof still verified, because the proof
+	// would cover the path and the operation but not what was written.
+	dataDigest := ""
+	if request.Operation == protocol.OperationFileWrite {
+		dataDigest = security.BytesDigest(request.Data)
+	}
 	canonical := security.CanonicalNodeOperation(
 		nodeID,
 		proof.KeyID,
@@ -329,6 +342,7 @@ func (d *Dispatcher) verifyNodeProof(request protocol.Request, nodeID string, cr
 		proof.TimestampMS,
 		proof.Nonce,
 		request.Encrypt,
+		dataDigest,
 		argv...,
 	)
 	if err := security.VerifySignature(secret, canonical, proof.Signature); err != nil {
@@ -353,6 +367,8 @@ func (d *Dispatcher) perform(scope *Scope, request protocol.Request) ([]byte, er
 	switch request.Operation {
 	case protocol.OperationFileRead:
 		return readPayload(scope, request)
+	case protocol.OperationFileWrite:
+		return writePayload(scope, request)
 	case protocol.OperationFileList:
 		return listPayload(scope, request)
 	case protocol.OperationFileStat:

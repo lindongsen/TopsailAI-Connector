@@ -5,9 +5,10 @@ author: DawsonLin
 
 # Test Cases: Operations
 
-The first version is read-only: `file.list`, `file.stat`, `file.read`. These cases
-check the semantics of each, and check that the operations the first version
-excludes are actually excluded.
+The first version was read-only. `file.write` and `command.exec` are now
+implemented, so these cases check the semantics of all five operations and the
+refusals that remain: a missing grant, a payload over the cap, and a path outside
+the fence.
 
 ## `file.list`
 
@@ -257,18 +258,17 @@ and it is capped. It is never a crash and never an unbounded read.
 **Expected:** The bytes are returned unchanged. The Node does not validate the
 encoding, because a file is bytes and a caller that wants text can decode it.
 
-## Excluded operations
+## Write and exec
 
-### TC-OP-31: `file.write` is refused in the first version
+### TC-OP-31: `file.write` replaces one file
 
-**Action:** Send `file.write`.
+**Action:** Send `file.write` with a payload on a scope whose grant includes `write`.
 
-**Expected:** `unsupported_operation`. The operation is not implemented, so it is
-refused by name rather than by a missing permission.
+**Expected:** `code 0`, `data.size` is the payload length, and the file holds the
+payload. A payload over 256 KiB answers `too_large` and leaves the target unchanged.
 
-**Why this case exists:** the current `protocol` package declares `file.write` and
-maps it to a permission, which means a dispatch that trusts the declaration would
-accept it. The case pins the refusal.
+**Why this case exists:** the operation is enabled, so the case pins the result shape
+and the cap rather than a refusal.
 
 ### TC-OP-32: `command.exec` runs one command line
 

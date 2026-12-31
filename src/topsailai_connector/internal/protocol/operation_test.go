@@ -45,10 +45,10 @@ func TestOperationPermissionUnknown(t *testing.T) {
 }
 
 // TestOperationEnabled checks which operations are callable in this version.
-// `file.write` is declared so a second-version policy parses, but a declared
-// operation must not be a callable one. `command.exec` is enabled because the
-// Node implements it; the gate is the scope's `exec` grant, not the operation
-// name.
+// Every declared operation is implemented, so the gate that decides whether a call
+// may run is the scope's grant rather than the operation name. `file.write` is
+// enabled and gated by the `write` permission; `command.exec` is enabled and gated
+// by `exec`.
 func TestOperationEnabled(t *testing.T) {
 	cases := []struct {
 		operation Operation
@@ -57,7 +57,7 @@ func TestOperationEnabled(t *testing.T) {
 		{operation: OperationFileRead, enabled: true},
 		{operation: OperationFileList, enabled: true},
 		{operation: OperationFileStat, enabled: true},
-		{operation: OperationFileWrite, enabled: false},
+		{operation: OperationFileWrite, enabled: true},
 		{operation: OperationCommandExec, enabled: true},
 		{operation: OperationNodeDetail, enabled: true},
 	}

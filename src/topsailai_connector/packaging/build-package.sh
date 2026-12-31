@@ -61,11 +61,10 @@ PACKAGE_EMBED_IDENTITY=${PACKAGE_EMBED_IDENTITY:-}
 # packaging run must not start producing a Node that writes nothing.
 PACKAGE_EMBED_STATELESS=${PACKAGE_EMBED_STATELESS:-}
 # PACKAGE_PERMISSIONS is the grant list written into every scope of the embedded
-# policy. It defaults to the three operations this version implements, so a build
-# that does not ask for more does not promise more. A caller may name any of the
-# five permissions the vocabulary defines, but only read, list and stat are
-# dispatched: file.write and command.exec are refused before the policy is
-# consulted, so granting them changes nothing a caller can observe.
+# policy. It defaults to the three read permissions, so a build that does not ask
+# for more does not grant more. A caller may name any of the five permissions the
+# vocabulary defines, and every one of them is dispatched: `write` enables
+# file.write and `exec` enables command.exec.
 PACKAGE_PERMISSIONS=${PACKAGE_PERMISSIONS:-read list stat}
 BIN_DIR=${BIN_DIR:-bin}
 TMP_DIR=${TMP_DIR:-.tmp}

@@ -219,31 +219,27 @@ func TestHandleInformationalPrintsHelpForTheHelpSubcommand(t *testing.T) {
 	}
 }
 
-// TestHandleInformationalRefusesAnUnimplementedOperation checks that asking for
-// help on an operation this version refuses exits 2 with a refusal.
+// TestHandleInformationalPrintsTheWritePage checks that `help file.write` prints
+// the write page with status 0.
 //
-// Validate accepts a declared operation, so the check must ask whether the
-// operation is offered. Asking Validate let `help file.write` fall through to the
-// generic text and print the help for `help` itself with status 0, which
-// documented an operation that cannot run.
-func TestHandleInformationalRefusesAnUnimplementedOperation(t *testing.T) {
-	for _, operation := range []string{"file.write"} {
-		t.Run(operation, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			handled, status := handleInformational("connector-cli", []string{"help", operation}, &stdout, &stderr)
-			if !handled {
-				t.Fatalf("help %s was not handled", operation)
-			}
-			if status != 2 {
-				t.Fatalf("status = %d, want 2", status)
-			}
-			if !strings.Contains(stderr.String(), "not an operation this version offers") {
-				t.Fatalf("stderr does not refuse the operation: %q", stderr.String())
-			}
-			if stdout.String() != "" {
-				t.Fatalf("a refusal wrote to stdout: %q", stdout.String())
-			}
-		})
+// The operation is enabled in this version, so a refusal here would document the
+// feature as unavailable while the binary accepts it. The assertions name the
+// payload flag and the atomic-replace rule, because those are the two properties a
+// caller cannot infer from the other operations' pages.
+func TestHandleInformationalPrintsTheWritePage(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	handled, status := handleInformational("connector-cli", []string{"help", "file.write"}, &stdout, &stderr)
+	if !handled || status != 0 {
+		t.Fatalf("handled = %v, status = %d, want true and 0", handled, status)
+	}
+	page := stdout.String()
+	for _, want := range []string{"file.write - replace one file inside a scope", "--data VALUE", "atomic replace", "256 KiB"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the write page does not contain %q", want)
+		}
+	}
+	if stderr.String() != "" {
+		t.Fatalf("a successful help wrote to stderr: %q", stderr.String())
 	}
 }
 
@@ -344,8 +340,8 @@ func TestNewCLIFlagsRegistersEveryFlag(t *testing.T) {
 	registered := newCLIFlags()
 	wanted := []string{
 		"server", "node-id", "client-credential", "node-credential",
-		"scope", "path", "offset", "length", "request-id",
-		"o", "output", "force", "json", "h", "help", "v", "version",
+		"scope", "path", "offset", "length", "request-id", "data", "arg",
+		"o", "output", "force", "json", "encrypt", "h", "help", "v", "version",
 	}
 	for _, name := range wanted {
 		if registered.set.Lookup(name) == nil {

@@ -109,9 +109,10 @@ may appear, because it is public.
 
 **Action:** `connector-server --help`.
 
-**Expected:** `file list`, `file stat`, `file read` are listed, and `file write` and
-`command exec` are not. A help text that listed an unimplemented operation would
-advertise a capability the binary refuses.
+**Expected:** `file list`, `file stat`, `file read`, `file write` and `command exec`
+are listed. A help text that listed an operation the binary refuses would advertise
+a capability it does not have, and one that omitted an implemented operation would
+hide it.
 
 ### TC-CLI-12: An unknown subcommand exits non-zero
 

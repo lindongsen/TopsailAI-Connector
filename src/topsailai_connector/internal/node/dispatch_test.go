@@ -301,23 +301,24 @@ func TestDispatchRefusesUnknownOperation(t *testing.T) {
 	}
 }
 
-// TestDispatchRefusesDisabledOperation checks that `file.write` is unsupported
-// even on a scope that grants write, because this version implements no write.
+// TestDispatchRefusesWriteWithoutTheGrant checks that `file.write` on a scope whose
+// grant does not include `write` is denied, and that the answer is the same one a
+// scope without the grant gives for any other operation.
 //
-// `command.exec` is not in this list: it is implemented, so its refusal comes from
-// the grant check rather than from the version gate. The next test covers that.
-func TestDispatchRefusesDisabledOperation(t *testing.T) {
+// The fixture grants read, list and stat on `project`, so the refusal can only come
+// from the missing `write` permission. The refusal is `denied` rather than
+// `unsupported_operation`: the operation is implemented, so a caller learns that the
+// grant is missing rather than that the capability is absent.
+func TestDispatchRefusesWriteWithoutTheGrant(t *testing.T) {
 	fixture := newDispatchFixture(t)
 
-	for _, operation := range []protocol.Operation{protocol.OperationFileWrite} {
-		t.Run(string(operation), func(t *testing.T) {
-			request := fixture.request(operation, "project", "inside.txt")
+	request := fixture.request(protocol.OperationFileWrite, "project", "inside.txt")
+	request.Data = []byte("new content")
+	request = signNodeRequest(t, request, nodeTestCredential)
 
-			response := fixture.dispatcher.Dispatch(request)
-			if response.Code != protocol.CodeUnsupportedOperation {
-				t.Fatalf("Dispatch() code = %s, want unsupported_operation", response.Code.Name())
-			}
-		})
+	response := fixture.dispatcher.Dispatch(request)
+	if response.Code != protocol.CodeDenied {
+		t.Fatalf("Dispatch() code = %s, want denied", response.Code.Name())
 	}
 }
 

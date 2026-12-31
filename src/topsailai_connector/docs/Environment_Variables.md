@@ -391,12 +391,10 @@ are compiled in:
 | Stateless mode | `PACKAGE_EMBED_STATELESS=1` | Yes, `CONNECTOR_NODE_STATELESS=0` |
 | Permissions per scope | `PACKAGE_PERMISSIONS` | **No.** The policy is a whole document |
 
-`PACKAGE_PERMISSIONS` defaults to `read list stat`, the three operations this
-version dispatches. It accepts any of the five permissions the vocabulary defines
-and refuses a word outside it, a duplicate, and an empty list. Granting `write` or
-`exec` changes nothing a caller can observe, because both are refused at dispatch
-before the policy is consulted; the default therefore promises only what the binary
-delivers.
+`PACKAGE_PERMISSIONS` defaults to `read list stat`, the three read permissions. It
+accepts any of the five permissions the vocabulary defines and refuses a word outside
+it, a duplicate, and an empty list. Every permission is dispatched, so granting
+`write` enables `file.write` and granting `exec` enables `command.exec`.
 
 `PACKAGE_EMBED_STATELESS=1` compiles stateless mode in as the **default**, so the
 artifact runs without writing a file and without the recipient exporting anything.

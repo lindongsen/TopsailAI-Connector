@@ -36,8 +36,10 @@ notes=/home/me/Documents/notes
 - `path` is the folder on this machine. An absolute path is best. A relative
   path is resolved against this bundle folder, which is predictable but easy to
   misread.
-- Every scope is granted `read`, `list` and `stat`. This version cannot write or
-  run commands, so there is nothing else to grant.
+- Every scope is granted `read`, `list` and `stat`. A bundle built with
+  `PACKAGE_PERMISSIONS` also grants `write` or `exec`, which enable `file.write`
+  and `command.exec`; the default grants neither, so a bundle that does not ask
+  for them cannot write or run commands.
 
 Restart the Node after editing. `policy.yaml` is rebuilt from `scopes.txt` on
 every start, so `scopes.txt` is the only file you edit and a scope you delete

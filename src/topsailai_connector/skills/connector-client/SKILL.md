@@ -1,6 +1,6 @@
 ---
 name: connector-client
-description: Use when a user wants to read files or run a command on a remote machine through the TopsailAI Connector, i.e. when they ask to list a directory, inspect a file, copy a file down to their own machine, read a file on a Node they can address, or run a program such as git, make or a shell one-liner on that machine, or when they hit an error code such as unauthenticated, denied, not_found, node_offline or node_timeout and need to know what it means and what to do next, or when they do not know which scope name to pass as --scope. Covers the connector-server cli command, its flags including -o for a whole-file copy and --arg for a command line, the client and node credentials, the three read operations plus command.exec, calling a Node that was distributed as a ready-to-run zip, and every error code.
+description: Use when a user wants to read or write files or run a command on a remote machine through the TopsailAI Connector, i.e. when they ask to list a directory, inspect a file, copy a file down to their own machine, write a file on a Node they can address, read a file on a Node they can address, or run a program such as git, make or a shell one-liner on that machine, or when they hit an error code such as unauthenticated, denied, not_found, node_offline or node_timeout and need to know what it means and what to do next, or when they do not know which scope name to pass as --scope. Covers the connector-server cli command, its flags including -o for a whole-file copy, --data for a write payload and --arg for a command line, the client and node credentials, the three read operations plus file.write and command.exec, calling a Node that was distributed as a ready-to-run zip, and every error code.
 version: 2.4.0
 author: DawsonLin
 license: MIT
@@ -28,10 +28,10 @@ will hit:
    proves you may use the Server; the Server checks it. A **node credential**
    proves you may talk to that one Node; the Node checks it. Each credential signs
    the request, so the secret itself never travels.
-3. **Files are read-only, and commands are a separate grant.** `file.list`,
-   `file.stat` and `file.read` read; `file.write` is refused. `command.exec` runs a
-   program, and it needs the `exec` permission on the scope, which is never implied
-   by `read`.
+3. **Every action needs its own grant.** `file.list`, `file.stat` and `file.read` read;
+   `file.write` replaces a file and needs the `write` permission on the scope;
+   `command.exec` runs a program and needs the `exec` permission. None of these is
+   implied by `read`.
 
 ## When to Use
 
@@ -201,6 +201,7 @@ positional argument and refuses it. This is the single most common usage mistake
 | `-o`, `--output` | none | no | Where the result goes: `-` for stdout, or a local file path |
 | `--force` | none | no | Replace an existing local file named by `-o` |
 | `--arg` | none | no | One element of the command line for `command.exec`; repeat for each element |
+| `--data` | none | no | The bytes to write for `file.write`, at most 256 KiB; refused for every other operation |
 
 **No API lists scope names.** `--scope` is required, and neither the Server nor the
 Node will tell you which names exist. A request naming a scope the policy does not
@@ -226,6 +227,7 @@ recorded in the residual risks of `docs/permission-design.md`.
 | `file.list` | no; empty lists the scope root | one line per entry: name, type, size |
 | `file.stat` | yes | one `key<TAB>value` line per field |
 | `file.read` | yes | the file content, as raw bytes |
+| `file.write` | yes | `size<TAB><bytes written>`; needs `--data` and the `write` grant |
 | `command.exec` | no; empty runs in the scope root | the command's stdout, its stderr, and its exit status |
 
 `file.stat` reports a symlink **without following it**, so `is_symlink` and
@@ -455,8 +457,8 @@ the prefix.
 | `1004` | `node_timeout` | The Node did not answer in time | Retry once; if it repeats, the Node is unhealthy |
 | `1005` | `denied` | The Node's policy does not allow it | Ask the Node operator to change the policy |
 | `1006` | `not_found` | The path does not exist inside the scope | Check the path |
-| `1007` | `unsupported_operation` | Unknown operation, or declared but not enabled in this version | Use one of the three read operations |
-| `1008` | `too_large` | The response or request exceeds the cap | Use `--offset` and `--length` to read a range |
+| `1007` | `unsupported_operation` | Unknown operation, or one this Node does not implement | Use one of the five operations the Node advertises |
+| `1008` | `too_large` | The response or request exceeds the cap | Use `--offset` and `--length` to read a range, or send a payload under 256 KiB |
 | `1009` | `internal` | The Server failed | Retry; if it repeats, the Server operator must read the log |
 | `1010` | `overloaded` | The Server is at its admission limit and refused the request instead of queueing it | Retry after a short wait; the work already admitted finishes and capacity returns |
 
@@ -519,9 +521,9 @@ answer from a credential that is actually correct.
 - **Reporting a secret.** Never print the secret half of either credential in a
   message, a log or a ticket. The `key_id` half and the node id are public and are
   fine to show.
-- **Expecting a write.** `file.write` is refused in this version. Do not offer it
-  as an option. `command.exec` is available, but only on a scope whose grant names
-  `exec`.
+- **Expecting a write without the `write` grant.** `file.write` needs `write` on the
+  scope, which is never implied by `read`. The payload is capped at 256 KiB and the
+  target is replaced atomically, so a refused write leaves the old file untouched.
 - **Assuming `file.read > out.bin` copies a whole file.** It copies one capped
   response, at most 256 KiB. Use `-o out.bin` when the file may be larger, and
   treat a redirect as correct only for a file you know is small.
@@ -549,7 +551,10 @@ answer from a credential that is actually correct.
 - [ ] `--node-id` holds a `node_` identifier, and is not used as a credential.
 - [ ] `--scope` names a scope the Node's policy defines, not a directory path.
 - [ ] `--path` is relative, contains no `..`, `.`, backslash, colon or NUL byte.
-- [ ] The operation is one of `file.list`, `file.stat`, `file.read`.
+- [ ] The operation is one of `file.list`, `file.stat`, `file.read`, `file.write`,
+      `command.exec`.
+- [ ] A `file.write` carried `--data`, stayed within 256 KiB, and the scope's grant
+      includes `write`.
 - [ ] A whole-file copy used `-o`, not a shell redirect, when the file may exceed
       256 KiB.
 - [ ] `--force` was added only when replacing an existing local file on purpose.

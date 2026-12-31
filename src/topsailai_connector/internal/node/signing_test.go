@@ -56,6 +56,13 @@ func signNodeRequest(t *testing.T, request protocol.Request, credential security
 	if request.Operation == protocol.OperationCommandExec {
 		argv = request.Argv
 	}
+	// The payload digest follows the same rule for `file.write`: bound for a write,
+	// absent for every other operation, so the canonical form of a payload-less
+	// request stays byte-identical.
+	dataDigest := ""
+	if request.Operation == protocol.OperationFileWrite {
+		dataDigest = security.BytesDigest(request.Data)
+	}
 	canonical := security.CanonicalNodeOperation(
 		request.NodeID,
 		credential.KeyID,
@@ -68,6 +75,7 @@ func signNodeRequest(t *testing.T, request protocol.Request, credential security
 		timestamp,
 		nonce,
 		request.Encrypt,
+		dataDigest,
 		argv...,
 	)
 	request.NodeAuth = security.Proof{

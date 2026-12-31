@@ -177,15 +177,26 @@ a modification time leak information a read of a known file does not.
 
 **Expected:** `denied`.
 
-### TC-NODE-19: `write` granted does not enable `file.write` in the first version
+### TC-NODE-19: `write` granted enables `file.write`
 
 **Precondition:** `project: [write]`.
 
-**Action:** Send `file.write`.
+**Action:** Send `file.write` with a payload.
 
-**Expected:** `unsupported_operation`. The permission is known so a second-version
-policy parses, and the operation is refused because the binary does not implement
-it. The grant cannot create an implementation.
+**Expected:** `code 0`, and the file inside the scope holds the payload.
+
+**Why this case exists:** the grant is the only gate. A scope that grants `write`
+accepts the operation, and a scope that omits it answers `denied` (TC-NODE-19b).
+
+### TC-NODE-19b: `write` not granted refuses `file.write`
+
+**Precondition:** `project: [read, list, stat]`.
+
+**Action:** Send `file.write` with a payload.
+
+**Expected:** `denied`, and the target file is unchanged.
+
+**Why this case exists:** `write` is a separate permission, never implied by `read`.
 
 ### TC-NODE-20: `exec` granted enables `command.exec`
 
@@ -198,9 +209,8 @@ status. The grant is what enables the operation, so a policy that names `exec` i
 policy that runs commands.
 
 **Why this case exists:** it separates "the policy allows it" from "the binary
-implements it". `file.write` is still refused by the version gate (TC-NODE-19), while
-`command.exec` is implemented and gated only by the grant. The pair of cases is what
-makes the difference visible.
+implements it". Both operations are implemented now, so each grant is the only gate
+for its own operation.
 
 ### TC-NODE-20b: `exec` not granted refuses `command.exec`
 

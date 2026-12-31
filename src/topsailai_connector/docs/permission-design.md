@@ -705,9 +705,10 @@ because there is no expiry to bound the damage of a leaked log line.
 
 ## The path fence
 
-The fence is the only real security boundary in a read-only system. A read cannot
+The fence is the only real security boundary for the file operations. A read cannot
 corrupt data, so what stands between a caller and every file the Node's user can
-read is the path check. This section is therefore the most important part of the
+read is the path check; a write adds the payload cap and the atomic replace on top
+of the same check. This section is therefore the most important part of the
 document, and it is stated as an algorithm rather than a principle.
 
 ### Why a string prefix check is wrong
@@ -1410,7 +1411,7 @@ is scheduled.
 | Operation | State | Risk |
 |---|---|---|
 | `file.list`, `file.stat`, `file.read` | Implemented | Read-only cannot corrupt data; the path fence is the only risk to get right |
-| `file.write` | Not implemented | Adds size limits, atomic replace and a backup before overwrite |
+| `file.write` | Implemented | Replaces a file inside the fence: a 256 KiB payload cap, an atomic replace through a temporary file in the same directory, and the payload digest bound into the node proof. No backup is kept, so an overwrite is not reversible |
 | `command.exec` | Implemented | Arbitrary code execution as the Node's user; see below |
 
 ### `command.exec` is not contained by the fence
@@ -1494,7 +1495,7 @@ These are accepted for the first version and must be stated rather than hidden.
 | Windows path comparison is case-insensitive | A deny-list entry for `config.yaml` is bypassed by `CONFIG.YAML` | Compare deny-list paths case-insensitively on Windows |
 | A hard link inside a scope to a file outside it | The link is a legitimate directory entry, so the fence allows it | Accepted; a hard link cannot be created without write access to the target, so it is not a remote escalation |
 | The CLI holds both credentials at once | A compromised CLI host yields both secrets | The node credential is per caller and removable on the Node; the client credential is per caller and removable on the Server, so one compromised workstation does not require rotating every caller |
-| The replay cache is memory only | A proof captured before a restart can be replayed within its window after the restart | Accepted for `file.read`, `file.list` and `file.stat`, where a replay reads the same bytes again. It is **not** accepted for `command.exec`, where a replay runs the command a second time and the side effect is durable. The window is bounded by `CONNECTOR_NODE_REPLAY_WINDOW_SECONDS` and the cache is sized by `CONNECTOR_NODE_REPLAY_CAPACITY`; an operator who grants `exec` must keep the window short and the capacity large enough that a full cache never evicts an unexpired nonce. A restart-safe deduplication scheme is not implemented and is recorded as an open risk rather than a solved one |
+| The replay cache is memory only | A proof captured before a restart can be replayed within its window after the restart | Accepted for `file.read`, `file.list` and `file.stat`, where a replay reads the same bytes again. It is **not** accepted for `command.exec` or `file.write`, where a replay repeats a durable side effect: a command runs twice, and a write replaces the file again with the same bytes. The window is bounded by `CONNECTOR_NODE_REPLAY_WINDOW_SECONDS` and the cache is sized by `CONNECTOR_NODE_REPLAY_CAPACITY`; an operator who grants `exec` or `write` must keep the window short and the capacity large enough that a full cache never evicts an unexpired nonce. A restart-safe deduplication scheme is not implemented and is recorded as an open risk rather than a solved one |
 | The Server sees both proofs on the CLI path | A compromised Server can replay the node proof within its window | The Server receives no secret at all; the client proof is verified and dropped, the node proof is forwarded and released, and the Node's nonce cache refuses a second use |
 | Rotation is a coordinated change | Removing a credential breaks every caller using that `key_id` | Accepted; each caller has its own `key_id`, so the blast radius is one caller rather than every CLI. The procedure is documented rather than improvised |
 | The derived identity publishes a hostname and an address | A caller with a client credential learns the machine name and address of every Node that opted in | Accepted; the values are facts about a machine rather than secrets, and the mode is opt-in through `CONNECTOR_NODE_REGISTER_IDENTITY`, so a deployment that does not set it publishes nothing. The detail payload carries scope names only, never a scope path, so it is not a way to enumerate the filesystem |
@@ -1669,8 +1670,11 @@ request path.
       outside `a-z0-9`, is refused rather than repaired.
 - [ ] The `node-id` in the URL is compared with the `node-id` signed inside the
       node proof, and a mismatch is refused by the Node.
-- [ ] `file.write` is refused at dispatch even when a caller sends one, so the
-      refusal does not depend on the advertisement.
+- [ ] `file.write` requires the `write` permission on the scope, refuses a payload
+      over 256 KiB before touching the target, and replaces the file atomically so a
+      failed write leaves the previous content in place.
+- [ ] The node proof binds the payload digest of a `file.write`, so a valid proof
+      cannot be paired with substituted bytes.
 - [ ] `command.exec` requires the `exec` permission on the scope, and a scope that
       grants `read` does not thereby grant `exec`.
 - [ ] The node proof binds the argv of a `command.exec`, so a valid proof cannot be

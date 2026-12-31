@@ -424,20 +424,35 @@ func TestAuthorityAuthorizeOperationMapsPermissions(t *testing.T) {
 	}
 }
 
-// TestAuthorityAuthorizeOperationRefusesUnimplemented checks that an operation
-// declared by the wire contract but not implemented in this version is refused at
-// dispatch, so the promise does not depend on the Server honouring what the Node
-// advertised.
+// TestAuthorityAuthorizeOperationGatesFileWrite checks that file.write is gated by
+// the scope's write grant now that the operation is implemented, so a policy that
+// does not grant write refuses it and a policy that does grant write authorizes it.
 //
-// `command.exec` is implemented, so it is not in this list: its gate is the
-// scope's `exec` grant, which the fixture below grants, and the operation must
-// therefore be authorized. `file.write` remains unimplemented.
-func TestAuthorityAuthorizeOperationRefusesUnimplemented(t *testing.T) {
+// The refusal must be `denied` rather than `unsupported_operation`: the version
+// gate no longer applies to this operation, and a caller must be able to tell a
+// missing grant from a capability this binary does not have.
+func TestAuthorityAuthorizeOperationGatesFileWrite(t *testing.T) {
 	fixture := newAuthorityFixture(t)
 
-	// The fixture grants read, list and stat only, so a write refusal could be
-	// explained by the grant. The policy below grants write and exec as well, so
-	// the refusal can only come from the version gate.
+	// The fixture grants read, list and stat only, so the refusal below can only
+	// come from the missing write grant.
+	restricted := fixture.load(t, nil)
+	if restricted.Allows(security.Scope("project"), security.PermissionWrite) != false {
+		t.Fatal("Allows(project, write) = true, want false; the fixture must not grant write")
+	}
+	scope, err := restricted.AuthorizeOperation(protocol.OperationFileWrite, security.Scope("project"))
+	if err == nil {
+		t.Fatal("AuthorizeOperation(file.write) = nil error, want a refusal without a write grant")
+	}
+	if scope != nil {
+		t.Fatal("AuthorizeOperation(file.write) = non-nil scope, want nil on refusal")
+	}
+	if code := CodeOf(err); code != protocol.CodeDenied {
+		t.Fatalf("CodeOf(AuthorizeOperation(file.write)) = %v, want %v", code, protocol.CodeDenied)
+	}
+
+	// The same operation is authorized once the policy grants write, so the
+	// refusal above is the grant rather than a blanket refusal.
 	writeFile(t, fixture.policyPath, "version: 1\n"+
 		"scopes:\n"+
 		"  project:\n"+
@@ -447,36 +462,17 @@ func TestAuthorityAuthorizeOperationRefusesUnimplemented(t *testing.T) {
 		"    permissions: [read, write, exec]\n")
 
 	permissive := fixture.load(t, nil)
-
-	for _, operation := range []protocol.Operation{protocol.OperationFileWrite} {
+	for _, operation := range []protocol.Operation{protocol.OperationFileWrite, protocol.OperationCommandExec} {
 		t.Run(string(operation), func(t *testing.T) {
-			if permissive.Allows(security.Scope("project"), security.PermissionWrite) != true {
-				t.Fatal("Allows(project, write) = false, want true; the fixture must grant it")
-			}
 			scope, err := permissive.AuthorizeOperation(operation, security.Scope("project"))
-			if err == nil {
-				t.Fatal("AuthorizeOperation() = nil error, want a refusal for an unimplemented operation")
+			if err != nil {
+				t.Fatalf("AuthorizeOperation(%q) = %v, want nil on a granted scope", operation, err)
 			}
-			if scope != nil {
-				t.Fatal("AuthorizeOperation() = non-nil scope, want nil on refusal")
-			}
-			if code := CodeOf(err); code != protocol.CodeUnsupportedOperation {
-				t.Fatalf("CodeOf(AuthorizeOperation()) = %v, want %v", code, protocol.CodeUnsupportedOperation)
+			if scope == nil {
+				t.Fatalf("AuthorizeOperation(%q) = nil scope, want the open scope", operation)
 			}
 		})
 	}
-
-	// The implemented operation is authorized on the same permissive policy, so the
-	// refusal above is the version gate rather than a blanket refusal.
-	t.Run(string(protocol.OperationCommandExec), func(t *testing.T) {
-		scope, err := permissive.AuthorizeOperation(protocol.OperationCommandExec, security.Scope("project"))
-		if err != nil {
-			t.Fatalf("AuthorizeOperation(command.exec) = %v, want nil on a granted scope", err)
-		}
-		if scope == nil {
-			t.Fatal("AuthorizeOperation(command.exec) = nil scope, want the open scope")
-		}
-	})
 }
 
 // TestAuthorityAuthorizeOperationRejectsUnknownOperation checks that a name

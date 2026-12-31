@@ -207,14 +207,13 @@ func handleInformational(program string, arguments []string, stdout, stderr io.W
 
 	name := arguments[1]
 	if name != "help" {
-		// Enabled is the right question, not Validate. `file.write` is declared
-		// in the wire vocabulary so a second-version policy parses, but this
-		// version refuses it, so printing its help would document an operation
-		// that cannot run. Validate would accept it and fall through to the
-		// generic text, which is how `help file.write` used to print the help
-		// for `help` itself.
+		// Enabled is the right question, not Validate. A name that is declared in
+		// the wire vocabulary but not enabled in this version must not print a help
+		// page, because that would document an operation that cannot run. Validate
+		// would accept it and fall through to the generic text, which is how
+		// `help file.write` used to print the help for `help` itself.
 		if !protocol.Operation(name).Enabled() {
-			fmt.Fprintf(stderr, "%s: usage: %q is not an operation this version offers; want file.list, file.stat, file.read or command.exec\n", program, name)
+			fmt.Fprintf(stderr, "%s: usage: %q is not an operation this version offers; want file.list, file.stat, file.read, file.write or command.exec\n", program, name)
 			return true, 2
 		}
 	}
@@ -244,6 +243,7 @@ type cliFlags struct {
 	output           *string
 	force            *bool
 	encrypt          *bool
+	data             *dataFlag
 	argv             *argvFlag
 }
 
@@ -275,6 +275,12 @@ func newCLIFlags() *cliFlags {
 	set.StringVar(registered.output, "output", "", "local destination for the result, or - for stdout")
 	registered.force = set.Bool("force", false, "replace an existing destination file")
 	registered.encrypt = set.Bool("encrypt", false, "ask the Node to seal the response payload with the node credential")
+	// --data is the payload of one file.write. It is registered through a flag.Value
+	// because the flag package cannot tell "not written" from "written as the empty
+	// string", and the two mean different things: a write with no payload is a caller
+	// who forgot it, while `--data ""` asks to replace the file with zero bytes.
+	registered.data = &dataFlag{}
+	set.Var(registered.data, "data", "payload for file.write, taken literally; pass --data \"\" to write zero bytes")
 	// --arg is repeatable and each occurrence is one element of the command line, so
 	// the caller never has to learn a quoting grammar. It is registered through a
 	// flag.Value because the flag package has no slice type of its own.
@@ -319,6 +325,14 @@ func parseArguments(arguments []string, lookup func(string) string) (Options, bo
 	force := parsed.force
 	encrypt := parsed.encrypt
 	argv := []string(*parsed.argv)
+	// A nil payload means the caller gave none, and a non-nil empty payload means the
+	// caller asked for a zero-byte file. The copy is made so the slice is non-nil even
+	// when the payload is empty, which is the distinction the Node's rule depends on.
+	var data []byte
+	if parsed.data.set {
+		data = make([]byte, len(parsed.data.value))
+		copy(data, parsed.data.value)
+	}
 
 	// Visit reports only the flags actually written, which is the distinction the
 	// default value cannot express. Two cases depend on it: `-o ""` asks for a
@@ -381,6 +395,7 @@ func parseArguments(arguments []string, lookup func(string) string) (Options, bo
 		Output:    firstNonEmpty(*output, lookup(EnvOutput)),
 		Force:     forceValue,
 		Encrypt:   encryptValue,
+		Data:      data,
 		Argv:      argv,
 	}
 
@@ -421,6 +436,12 @@ func parseArguments(arguments []string, lookup func(string) string) (Options, bo
 	// sent, and so a read that carries --arg cannot look as if the field were in
 	// effect.
 	if err := validateArgvForOperation(options.Operation, options.Argv); err != nil {
+		return Options{}, false, err
+	}
+	// The payload belongs to exactly one operation too, and the same reasoning applies:
+	// a write with no payload would truncate a file the caller meant to fill, and a
+	// read carrying a payload is a caller who believes a field is in effect.
+	if err := validateDataForOperation(options.Operation, options.Data, parsed.data.set); err != nil {
 		return Options{}, false, err
 	}
 	parsedClient, err := security.ParseCredential(clientValue)
@@ -496,7 +517,7 @@ func firstBool(flagValue bool, given bool, environmentValue, name string) (bool,
 // it looked like it did.
 func parseOperation(rest []string) (protocol.Operation, error) {
 	if len(rest) == 0 {
-		return "", fmt.Errorf("%w: an operation is required; want file.list, file.stat or file.read", ErrUsage)
+		return "", fmt.Errorf("%w: an operation is required; want file.list, file.stat, file.read, file.write or command.exec", ErrUsage)
 	}
 	if len(rest) > 1 {
 		return "", fmt.Errorf("%w: got %d positional arguments, want 1", ErrUsage, len(rest))
@@ -540,6 +561,8 @@ func writeResult(writer, notice io.Writer, program string, operation protocol.Op
 		return writeReadResult(writer, notice, program, envelope.Data)
 	case protocol.OperationFileList:
 		return writeListResult(writer, envelope.Data)
+	case protocol.OperationFileWrite:
+		return writeWriteResult(writer, envelope.Data)
 	case protocol.OperationFileStat:
 		return writeStatResult(writer, envelope.Data)
 	case protocol.OperationCommandExec:
@@ -605,6 +628,28 @@ func writeListResult(writer io.Writer, data json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// writeResultPayload is the documented `file.write` payload.
+//
+// The field name follows docs/API.md exactly, for the same reason listEntry does.
+type writeResultPayload struct {
+	Size int64 `json:"size"`
+}
+
+// writeWriteResult prints the byte count a write stored.
+//
+// The answer carries the size and nothing else, because the Node deliberately does
+// not report whether the file existed before: a write-only grant would otherwise be
+// an existence oracle. The line goes to the notice stream rather than to stdout, so
+// a caller that pipes stdout is not given a header it did not ask for.
+func writeWriteResult(writer io.Writer, data json.RawMessage) error {
+	var result writeResultPayload
+	if err := json.Unmarshal(data, &result); err != nil {
+		return fmt.Errorf("decode write result: %w", err)
+	}
+	_, err := fmt.Fprintf(writer, "size\t%d\n", result.Size)
+	return err
 }
 
 // statResult is the documented stat payload.
@@ -729,6 +774,13 @@ func Describe(options Options) string {
 	}
 	if options.Length != 0 {
 		parts = append(parts, fmt.Sprintf("length=%d", options.Length))
+	}
+	// The payload is reported by length and never by content, for the same reason a
+	// credential is redacted: a verbose dump that echoed the bytes would write the
+	// content of a file into a terminal scrollback or a log. The length is what an
+	// operator debugging a write needs, and it is the field the size cap applies to.
+	if options.Data != nil {
+		parts = append(parts, fmt.Sprintf("data=<%d bytes>", len(options.Data)))
 	}
 	// The command is printed element by element, quoted, because an empty argument is a
 	// real argument and a space-joined form would make `["a b"]` and `["a","b"]` look the

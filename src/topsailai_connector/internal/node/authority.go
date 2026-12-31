@@ -301,15 +301,16 @@ func (a *Authority) Authorize(scope security.Scope, permission security.Permissi
 //
 // An unknown name and a declared-but-disabled name get the same code,
 // CodeUnsupportedOperation, on purpose. If an unknown name answered
-// invalid_argument while `file.write` answered unsupported_operation, a caller
-// could enumerate the vocabulary by comparing the two codes, which is the same
-// oracle the scope check refuses to provide. Both answers are also true: this
+// invalid_argument while a disabled operation answered unsupported_operation, a
+// caller could enumerate the vocabulary by comparing the two codes, which is the
+// same oracle the scope check refuses to provide. Both answers are also true: this
 // binary implements neither.
 //
-// The version gate runs before the grant check, so a caller asking for
-// `file.write` learns that the operation is unimplemented rather than whether a
-// write grant exists. That ordering is stated so a later change does not reverse
-// it by accident.
+// Every operation the vocabulary declares is enabled in this version, so the gate
+// below refuses only a name outside the vocabulary. It stays in place so that a
+// later operation declared ahead of its implementation is refused rather than run
+// unchecked, and the ordering is stated so a later change does not reverse it by
+// accident.
 func (a *Authority) AuthorizeOperation(operation protocol.Operation, scope security.Scope) (*Scope, error) {
 	permission, known := operation.Permission()
 	if !known || !operation.Enabled() {

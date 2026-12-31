@@ -60,7 +60,7 @@ type Options struct {
 	NodeCredential security.Credential
 	// NodeID is the address of the Node the request is for.
 	NodeID string
-	// Operation is one of the three enabled operations.
+	// Operation is one of the operations this version implements.
 	Operation protocol.Operation
 	// Scope is the scope name the Node's policy defines.
 	Scope security.Scope
@@ -70,6 +70,14 @@ type Options struct {
 	Offset int64
 	// Length is the byte count for file.read; zero means up to the cap.
 	Length int64
+	// Data is the payload of a file.write. A nil value means the caller gave no
+	// payload, which is a usage error for a write; a non-nil empty slice means the
+	// caller asked to replace the file with zero bytes. The two are different
+	// requests, so the distinction is carried by nil rather than by length.
+	//
+	// The payload is signed by the node proof through its digest, so the Server
+	// cannot substitute the bytes the caller asked to write.
+	Data []byte
 	// Argv is the command line for command.exec. It is an array rather than a shell
 	// string because a shell string is not portable: `sh -c` does not exist on Windows
 	// and `cmd /c` does not exist on POSIX. A caller who wants shell semantics passes
@@ -136,6 +144,7 @@ type requestBody struct {
 	Path      string   `json:"path,omitempty"`
 	Offset    int64    `json:"offset,omitempty"`
 	Length    int64    `json:"length,omitempty"`
+	Data      []byte   `json:"data,omitempty"`
 	Argv      []string `json:"argv,omitempty"`
 	// Encrypt asks the Node to seal the response payload with a key derived from
 	// the node credential. It is omitted when false so the body of a request that
@@ -376,6 +385,12 @@ func (c *Client) buildRequest(options Options, raw bool) (*http.Request, error) 
 	if err := validateArgvForOperation(options.Operation, options.Argv); err != nil {
 		return nil, err
 	}
+	// The payload rule is checked here for the same reason: a write with no payload
+	// would truncate a file the caller meant to fill, and a read carrying one would
+	// be refused by the Node after the request had already been sent.
+	if err := validateDataForOperation(options.Operation, options.Data, options.Data != nil); err != nil {
+		return nil, err
+	}
 
 	requestID := options.RequestID
 	if requestID == "" {
@@ -399,6 +414,7 @@ func (c *Client) buildRequest(options Options, raw bool) (*http.Request, error) 
 		Path:      options.Path,
 		Offset:    options.Offset,
 		Length:    options.Length,
+		Data:      options.Data,
 		Argv:      options.Argv,
 		Encrypt:   options.Encrypt,
 	})
@@ -429,6 +445,13 @@ func (c *Client) buildRequest(options Options, raw bool) (*http.Request, error) 
 	if options.Operation == protocol.OperationCommandExec {
 		argv = options.Argv
 	}
+	// The payload digest is bound only for `file.write`, matching the Node's rule
+	// exactly and for the same reason. The digest is taken over the bytes that travel,
+	// so the Node recomputes the same value from the payload it received.
+	dataDigest := ""
+	if options.Operation == protocol.OperationFileWrite {
+		dataDigest = security.BytesDigest(options.Data)
+	}
 	nodeCanonical := security.CanonicalNodeOperation(
 		options.NodeID,
 		nodeProof.KeyID,
@@ -441,6 +464,7 @@ func (c *Client) buildRequest(options Options, raw bool) (*http.Request, error) 
 		nodeProof.TimestampMS,
 		nodeProof.Nonce,
 		options.Encrypt,
+		dataDigest,
 		argv...,
 	)
 	nodeProof.Signature = security.Sign(options.NodeCredential.Secret, nodeCanonical)
@@ -640,6 +664,7 @@ func detailRequest(url, nodeID string, credential, nodeCredential security.Crede
 		timestamp,
 		nodeNonce,
 		false,
+		"",
 	)
 	nodeAuthHeader := security.FormatProof(security.Proof{
 		Scheme:      security.SchemeNode,

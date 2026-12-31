@@ -17,7 +17,7 @@ one boundary, so a reviewer touching that boundary reads one file.
 | `TestCase_secret-gates.md` | The three credential gates and what each one admits | `TC-SEC-` | 45 |
 | `TestCase_node-id-pair.md` | The node id and the node credential: format, parsing, regeneration | `TC-PAIR-` | 42 |
 | `TestCase_node-authority.md` | The Node as the only authority: scope and permission control | `TC-NODE-` | 52 |
-| `TestCase_operations.md` | `file.list`, `file.stat`, `file.read` semantics, depth and path length | `TC-OP-` | 59 |
+| `TestCase_operations.md` | All five operations: semantics, depth, path length, the write cap | `TC-OP-` | 59 |
 | `TestCase_policy-and-scope.md` | Policy file validation and scope mapping | `TC-POL-` | 58 |
 | `TestCase_cli-and-routing.md` | CLI surface, routing, `node-id` binding | `TC-CLI-` | 38 |
 | `TestCase_resource-efficient-read.md` | Streaming correctness, CPU, memory, wire cost, fairness, overload, and compatible rollout | `TC-RES-` | 32 |

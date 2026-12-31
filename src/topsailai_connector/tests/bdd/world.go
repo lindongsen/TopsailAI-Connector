@@ -26,6 +26,7 @@ type world struct {
 	lastList   []node.Entry
 	lastEntry  node.Entry
 	lastExec   node.ExecResult
+	lastWrite  int64
 
 	// signWith is the credential the signed-request scenarios sign with. It
 	// defaults to the credential the Node holds, so a scenario that does not care
