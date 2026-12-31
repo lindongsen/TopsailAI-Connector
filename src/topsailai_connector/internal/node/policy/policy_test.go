@@ -473,3 +473,69 @@ func writePolicy(t *testing.T, document string) string {
 	}
 	return path
 }
+
+// TestParseAcceptsExecutableDirToken checks that a scope path may be the
+// executable-directory token on its own, because a package that exposes "the
+// folder the program runs from" cannot name that folder at build time.
+func TestParseAcceptsExecutableDirToken(t *testing.T) {
+	document := `
+version: 1
+scopes:
+  runtime:
+    path: "{{exe_dir}}"
+grants:
+  - scope: runtime
+    permissions: [read]
+`
+	loaded := mustParse(t, document)
+
+	path, ok := loaded.ScopePath("runtime")
+	if !ok {
+		t.Fatal("ScopePath(runtime) = false, want true")
+	}
+	if path != ExecutableDirToken {
+		t.Fatalf("ScopePath(runtime) = %q, want %q", path, ExecutableDirToken)
+	}
+}
+
+// TestParseRejectsExecutableDirTokenWithOtherText checks that the token is
+// refused when it is joined with other text, so the token has exactly one
+// meaning and a path like "{{exe_dir}}/sub" cannot be read two ways.
+func TestParseRejectsExecutableDirTokenWithOtherText(t *testing.T) {
+	paths := []string{
+		ExecutableDirToken + "/sub",
+		"/home/me/" + ExecutableDirToken,
+		"prefix" + ExecutableDirToken,
+	}
+
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			document := "version: 1\nscopes:\n  runtime:\n    path: \"" + path + "\"\n"
+			_, err := ParseBytes([]byte(document))
+			if err == nil {
+				t.Fatalf("ParseBytes(path %q) = nil error, want a refusal", path)
+			}
+			if !strings.Contains(err.Error(), "together with other text") {
+				t.Fatalf("ParseBytes(path %q) = %v, want a token refusal", path, err)
+			}
+		})
+	}
+}
+
+// TestParseStillRejectsRelativeScopePath checks that accepting the token did
+// not loosen the absolute-path rule for every other path.
+func TestParseStillRejectsRelativeScopePath(t *testing.T) {
+	document := `
+version: 1
+scopes:
+  project:
+    path: relative/path
+`
+	_, err := ParseBytes([]byte(document))
+	if err == nil {
+		t.Fatal("ParseBytes(relative path) = nil error, want a refusal")
+	}
+	if !strings.Contains(err.Error(), "is relative") {
+		t.Fatalf("ParseBytes(relative path) = %v, want a relative-path refusal", err)
+	}
+}

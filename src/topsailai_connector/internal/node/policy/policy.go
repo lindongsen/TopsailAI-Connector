@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"topsailai_connector/internal/security"
 )
@@ -12,6 +13,16 @@ import (
 // the file so a future format change is detectable instead of being read as if
 // it were the current one.
 const Version = 1
+
+// ExecutableDirToken is the placeholder a scope path may use in place of an
+// absolute path to name the directory the running executable sits in.
+//
+// It exists because a package that exposes "the folder the program runs from"
+// cannot name that folder at build time: the packaging host's path is not the
+// recipient's. The token is resolved once at startup from os.Executable, so the
+// scope still names one real directory and the fence still applies every rule to
+// the resolved path.
+const ExecutableDirToken = "{{exe_dir}}"
 
 // ScopeDefinition is one scope: a name and the directory it maps to.
 //
@@ -156,14 +167,24 @@ func parseScopes(definitions map[string]ScopeDefinition) (map[security.Scope]str
 		if definition.Path == "" {
 			return nil, fmt.Errorf("scope %q: path is required", name)
 		}
-		// The path must be absolute. A relative path resolves against whatever
-		// working directory the process happened to start in, so the same policy
-		// would mean a different directory per launch. The rule is checked here
-		// rather than only in the fence because the fence is reached by `run` and
-		// not by `scope list`: a listing that accepted a relative path would print
-		// a scope name the Node then refuses to serve, which is the divergence the
+		// The path must be absolute, or the executable-directory token on its
+		// own. A relative path resolves against whatever working directory the
+		// process happened to start in, so the same policy would mean a
+		// different directory per launch. The rule is checked here rather than
+		// only in the fence because the fence is reached by `run` and not by
+		// `scope list`: a listing that accepted a relative path would print a
+		// scope name the Node then refuses to serve, which is the divergence the
 		// shared decoder exists to prevent.
-		if !filepath.IsAbs(definition.Path) {
+		//
+		// The token is accepted here and resolved at startup, because the
+		// decoder also serves `scope list`, which answers without opening a
+		// scope and therefore without knowing where the binary sits. A path that
+		// mixes the token with other text is refused rather than joined, so the
+		// token has exactly one meaning.
+		if strings.Contains(definition.Path, ExecutableDirToken) && definition.Path != ExecutableDirToken {
+			return nil, fmt.Errorf("scope %q: path %q uses %s together with other text; the token must be the whole path", name, definition.Path, ExecutableDirToken)
+		}
+		if definition.Path != ExecutableDirToken && !filepath.IsAbs(definition.Path) {
 			return nil, fmt.Errorf("scope %q: path %q is relative; a relative path resolves differently per launch", name, definition.Path)
 		}
 		scopes[scope] = definition.Path

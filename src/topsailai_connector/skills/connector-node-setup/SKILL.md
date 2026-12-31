@@ -721,7 +721,9 @@ denies every request, which is a legitimate starting point.
 A scope root is validated once at startup, and the resolved path is stored, so a
 rename during runtime does not silently change what a scope means.
 
-- The path is absolute. A relative path would resolve differently per launch.
+- The path is absolute, or the token `{{exe_dir}}` on its own, which names the
+  directory the running executable sits in and is resolved once at startup. A
+  relative path would resolve differently per launch.
 - The path exists and is a directory.
 - The path is not a symlink or a junction.
 - The path is not `/`, not the user's home directory, and not a filesystem or mount

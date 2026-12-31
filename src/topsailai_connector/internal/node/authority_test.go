@@ -801,3 +801,73 @@ func TestListScopeNamesRejectsNilLookup(t *testing.T) {
 		t.Fatal("ListScopeNames(nil) = nil error, want a failure")
 	}
 }
+
+// TestResolveScopePathReturnsTheExecutableDirectory checks that the token
+// resolves to the directory the running executable sits in, because that is the
+// folder a package exposing "the folder the program runs from" must serve.
+func TestResolveScopePathReturnsTheExecutableDirectory(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable() = %v", err)
+	}
+	want := filepath.Dir(executable)
+
+	got, err := resolveScopePath(policy.ExecutableDirToken)
+	if err != nil {
+		t.Fatalf("resolveScopePath(token) = %v, want nil", err)
+	}
+	if got != want {
+		t.Fatalf("resolveScopePath(token) = %q, want %q", got, want)
+	}
+}
+
+// TestResolveScopePathLeavesOtherPathsAlone checks that a path that is not the
+// token is returned unchanged, so the fence still applies its own absolute-path
+// rule to it instead of the resolver silently rewriting it.
+func TestResolveScopePathLeavesOtherPathsAlone(t *testing.T) {
+	for _, path := range []string{"/home/me/project", "relative/path", ""} {
+		got, err := resolveScopePath(path)
+		if err != nil {
+			t.Fatalf("resolveScopePath(%q) = %v, want nil", path, err)
+		}
+		if got != path {
+			t.Fatalf("resolveScopePath(%q) = %q, want it unchanged", path, got)
+		}
+	}
+}
+
+// TestLoadAuthorityBytesOpensTheExecutableDirectoryScope checks that a policy
+// whose scope path is the token opens the directory the running executable sits
+// in, so the token is not accepted by the decoder and then refused by the fence.
+func TestLoadAuthorityBytesOpensTheExecutableDirectoryScope(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable() = %v", err)
+	}
+	want := filepath.Dir(executable)
+
+	document := "version: 1\n" +
+		"scopes:\n" +
+		"  runtime:\n" +
+		"    path: \"" + policy.ExecutableDirToken + "\"\n" +
+		"grants:\n" +
+		"  - scope: runtime\n" +
+		"    permissions: [read, list, stat]\n"
+
+	authority, err := LoadAuthorityBytes([]byte(document), nil, "")
+	if err != nil {
+		t.Fatalf("LoadAuthorityBytes() = %v, want nil", err)
+	}
+	t.Cleanup(func() { authority.Close() })
+
+	scope, ok := authority.Scope(security.Scope("runtime"))
+	if !ok {
+		t.Fatal("Scope(runtime) = false, want true")
+	}
+	if scope.ResolvedPath() != want {
+		t.Fatalf("ResolvedPath() = %q, want %q", scope.ResolvedPath(), want)
+	}
+	if scope.Absent() {
+		t.Fatal("Absent() = true, want false for the executable directory")
+	}
+}

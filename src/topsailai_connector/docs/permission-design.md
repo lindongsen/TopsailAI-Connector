@@ -994,7 +994,9 @@ A scope name maps to a directory. The mapping is validated once at startup, and 
 resolved path is stored, so a rename during runtime does not silently change what a
 scope means.
 
-- The path is absolute. A relative path would resolve differently depending on the
+- The path is absolute, or the token `{{exe_dir}}` on its own, which names the
+  directory the running executable sits in and is resolved once at startup from
+  `os.Executable`. A relative path would resolve differently depending on the
   working directory, which is a different meaning per launch.
 - The path exists and is a directory, **or** it does not exist at all. A path that
   does not exist is tolerated: the scope stays defined, is reported as absent at
@@ -1190,11 +1192,15 @@ exposes a whole volume still cannot read `config/identity`.
 Validation rules, all of which fail startup rather than warn:
 
 - `version` is required, so a future format change is detectable.
-- Every scope needs an absolute `path`. The rule is enforced in the policy decoder,
-  not only in the fence, because the fence is reached by `run` and not by
-  `scope list`: a decoder that accepted a relative path would let the listing print
-  a scope name the Node then refuses to serve. One rule, one place, both entry
-  points.
+- Every scope needs an absolute `path`, or the token `{{exe_dir}}` on its own. The
+  rule is enforced in the policy decoder, not only in the fence, because the fence
+  is reached by `run` and not by `scope list`: a decoder that accepted a relative
+  path would let the listing print a scope name the Node then refuses to serve. One
+  rule, one place, both entry points. The token is accepted by the decoder and
+  resolved at startup, because the decoder also serves `scope list`, which answers
+  without opening a scope and therefore without knowing where the binary sits. A
+  path that mixes the token with other text is refused rather than joined, so the
+  token has exactly one meaning.
 - A scope name must pass the identifier rule: letters, digits, `-` and `_` only.
   `security.ValidateScopeName` is a whitelist, so a space, a tab, a NUL byte, a
   colon and a trailing dot are refused because they are not in the alphabet

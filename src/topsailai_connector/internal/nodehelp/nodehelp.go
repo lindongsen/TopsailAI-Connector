@@ -222,11 +222,13 @@ POLICY FILE
   version is required and must be 1.
 
   scopes maps a name to a directory. The name is what a caller asks for, so it is
-  never a path: letters, digits, "-" and "_" only. The path must be absolute, and
-  it must not be the home directory, a filesystem root, a symlink, a mount point,
-  or a directory that contains this Node's config directory. A path that does not
-  exist yet is accepted, and that scope answers not_found until the directory
-  exists and the Node restarts.
+  never a path: letters, digits, "-" and "_" only. The path must be absolute, or
+  the token {{exe_dir}} on its own, which names the directory the running
+  executable sits in and is resolved once at startup. The path must not be the
+  home directory, a filesystem root, a symlink, a mount point, or a directory
+  that contains this Node's config directory. A path that does not exist yet is
+  accepted, and that scope answers not_found until the directory exists and the
+  Node restarts.
 
   grants says which permissions each scope allows. The permission names are read,
   list and stat. A grant naming a scope that scopes does not define is refused, so

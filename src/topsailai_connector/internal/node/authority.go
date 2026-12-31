@@ -2,6 +2,8 @@ package node
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 
 	"topsailai_connector/internal/node/policy"
@@ -170,7 +172,12 @@ func buildAuthority(loaded *policy.Policy, denyPaths []string, configDir string)
 			closeScopes(scopes)
 			return nil, fmt.Errorf("scope %q is listed but has no path", name)
 		}
-		scope, err := openScope(string(name), path, denyPaths, configDir, loaded.AllowsFilesystemRoot())
+		resolved, err := resolveScopePath(path)
+		if err != nil {
+			closeScopes(scopes)
+			return nil, fmt.Errorf("scope %q: %w", name, err)
+		}
+		scope, err := openScope(string(name), resolved, denyPaths, configDir, loaded.AllowsFilesystemRoot())
 		if err != nil {
 			closeScopes(scopes)
 			return nil, err
@@ -179,6 +186,28 @@ func buildAuthority(loaded *policy.Policy, denyPaths []string, configDir string)
 	}
 
 	return &Authority{policy: loaded, scopes: scopes}, nil
+}
+
+// resolveScopePath turns a policy scope path into the directory to open.
+//
+// The executable-directory token is resolved here, once at startup, from
+// os.Executable rather than from os.Args[0]: the latter is whatever the launcher
+// typed, which may be a relative path, a symlink or a bare name found on PATH.
+// Every other path is returned unchanged, so the fence still applies its own
+// absolute-path rule to it.
+//
+// The resolution happens at startup and not at request time, so a scope means
+// the same directory for the life of the process even if the binary is replaced
+// underneath it.
+func resolveScopePath(path string) (string, error) {
+	if path != policy.ExecutableDirToken {
+		return path, nil
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("locate the running executable for %s: %w", policy.ExecutableDirToken, err)
+	}
+	return filepath.Dir(executable), nil
 }
 
 // closeScopes releases every scope in a partially built set. It is called on the
