@@ -361,8 +361,9 @@ start, so `scopes.txt` is the only file you edit and a scope you delete stops be
 served. Do not edit `policy.yaml` itself: your change is discarded on the next
 start.
 
-Every scope is granted `read`, `list` and `stat`. This version cannot write or run
-commands, so there is nothing else to grant.
+Every scope is granted `read`, `list` and `stat`. Add `write` to a scope when a
+caller should be able to replace a file there, and `exec` when a caller should be
+able to run a program.
 
 ### What the start script refuses, and why
 
@@ -675,9 +676,12 @@ policy does not leak the filesystem layout.
 
 ### What the first version supports
 
-`file.list`, `file.stat`, `file.read` and `command.exec` exist. `file.write` is
-refused at dispatch even if a grant names `write`, so a policy that grants `write`
-does not enable writing.
+`file.list`, `file.stat`, `file.read`, `file.write` and `command.exec` exist.
+
+`file.write` is gated by the `write` permission, which is never implied by `read`. It
+replaces the target atomically, so a reader sees either the old file or the new one,
+and it refuses a payload larger than 256 KiB with `too_large`. A scope granted only
+`read`, `list` and `stat` answers `denied` to a write.
 
 `command.exec` is gated by the `exec` permission, which is never implied by `read`.
 A scope granted only `read`, `list` and `stat` answers `denied` to a command, and the
@@ -1034,15 +1038,14 @@ defined, keeps its grant, and answers `not_found` until the volume appears and t
 Node restarts. That is what makes one file usable on a machine whose drive letters
 differ from the build host's.
 
-Every scope is granted `read`, `write`, `list`, `stat` and `exec`. `file.write` is
-refused before the policy is consulted, so the `write` grant promises more than the
-binary delivers. Do not read the grant list as a statement of what you can do.
+Every scope is granted `read`, `write`, `list`, `stat` and `exec`, and every one of
+those grants is delivered: `write` enables `file.write` and `exec` enables
+`command.exec`. Read the grant list as a statement of what a caller can do.
 
-`command.exec` is delivered: the `exec` grant is what enables it, and a command runs
-with the Node user's privileges. On a stateless build the default scopes cover the
-whole machine, so `exec` there means any program the Node user can run, anywhere on
-that machine. That is the blast radius of the default, and it is why the grant list
-is worth reading before handing the binary to someone.
+A command runs with the Node user's privileges. On a stateless build the default
+scopes cover the whole machine, so `exec` there means any program the Node user can
+run, anywhere on that machine. That is the blast radius of the default, and it is why
+the grant list is worth reading before handing the binary to someone.
 
 The Node's own config directory is refused by the deny list, and so is the running
 executable, because the file carries the `tunnel_token`. Everything else on the
@@ -1275,8 +1278,9 @@ reachable surface depends on which line happened to parse.
   exception is the filesystem-root opt-in, which necessarily contains the config
   directory; the deny list then refuses the directory and everything inside it, and
   a listing omits it.
-- **Expecting `write` to work because the policy grants it.** `file.write` is not
-  enabled in this version and is refused at dispatch.
+- **Expecting a write to leave a backup or a partial file.** `file.write` replaces the
+  target atomically and refuses a payload over 256 KiB with `too_large`, so a refused
+  write leaves the old file exactly as it was and no backup is kept.
 - **Assuming a regeneration needs a restart.** A running Node adopts the new node id
   within about one second and reconnects on its own.
 - **Assuming a regeneration revokes the Server's secrets.** It does not. Those are

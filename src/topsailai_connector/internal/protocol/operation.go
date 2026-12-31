@@ -58,10 +58,14 @@ func (o Operation) Permission() (security.Permission, bool) {
 // Enabled reports whether this version implements the operation.
 //
 // A declared operation and an implemented operation are different things. The
-// wire contract declares `file.write` so a second-version policy parses and a
-// second-version client can be written against a stable vocabulary, but this
-// version refuses it. The refusal is at dispatch rather than at advertisement, so
-// it does not depend on the Server honouring what the Node advertised.
+// wire contract declares every operation this protocol defines, and this version
+// implements all of them, so the gate that decides whether a call may run is the
+// scope's grant rather than the operation name.
+//
+// `file.write` is implemented. It is enabled here and gated by the `write`
+// permission on the scope. The payload is capped at MaxWriteBytes and replaced
+// atomically, and its digest is bound into the node proof so a relay cannot
+// substitute the bytes.
 //
 // `command.exec` is implemented. It is enabled here and gated by the `exec`
 // permission on the scope, which is the Node's own authority: a policy that grants
@@ -73,7 +77,7 @@ func (o Operation) Permission() (security.Permission, bool) {
 // operations a caller may invoke on a scope, and this one invokes none.
 func (o Operation) Enabled() bool {
 	switch o {
-	case OperationFileRead, OperationFileList, OperationFileStat, OperationCommandExec, OperationNodeDetail:
+	case OperationFileRead, OperationFileWrite, OperationFileList, OperationFileStat, OperationCommandExec, OperationNodeDetail:
 		return true
 	default:
 		return false
@@ -83,11 +87,10 @@ func (o Operation) Enabled() bool {
 // Validate reports whether the operation is in the vocabulary.
 //
 // The vocabulary is the set of operations this protocol defines, which is wider
-// than the set that maps to a permission: `file.write` is declared so a
-// second-version policy parses, and `node.detail` consumes no scope permission,
-// so both are in the vocabulary without being grantable through a permission
-// mapping. A caller that names an operation must be told whether the name
-// exists, not whether it happens to be grantable.
+// than the set that maps to a permission: `node.detail` consumes no scope
+// permission, so it is in the vocabulary without being grantable through a
+// permission mapping. A caller that names an operation must be told whether the
+// name exists, not whether it happens to be grantable.
 func (o Operation) Validate() error {
 	switch o {
 	case OperationFileRead, OperationFileWrite, OperationFileList,

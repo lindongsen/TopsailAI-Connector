@@ -134,13 +134,6 @@ func steps() *registry {
 		return nil
 	})
 
-	registered.when(`the caller writes "([^"]*)" on scope "([a-z]+)"`, func(w *world, arguments []string) error {
-		_, err := w.authority.AuthorizeOperation(protocol.OperationFileWrite, security.Scope(arguments[1]))
-		w.lastError = err
-		w.lastCode = node.CodeOf(err).Name()
-		return nil
-	})
-
 	registered.when(`the caller runs a command on scope "([a-z]+)"`, func(w *world, arguments []string) error {
 		_, err := w.authority.AuthorizeOperation(protocol.OperationCommandExec, security.Scope(arguments[0]))
 		w.lastError = err
@@ -229,6 +222,7 @@ func steps() *registry {
 
 	authSteps(registered)
 	execSteps(registered)
+	writeSteps(registered)
 
 	return registered
 }

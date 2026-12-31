@@ -298,6 +298,20 @@ func CanonicalClientRequest(method string, requestTarget string, bodyDigest stri
 // would have no way to tell that the request it signed is not the request that ran.
 const EncryptMarker = "encrypt=1"
 
+// DataMarkerPrefix introduces the canonical-form element that records the digest of
+// a request payload.
+//
+// The digest is appended only when the request carries one, so the canonical form of
+// every request without a payload is byte-identical to the form this function
+// produced before `file.write` existed. That is what keeps a CLI built before the
+// feature authenticating against a Node built after it.
+//
+// Binding the digest is what stops a party that can alter the forwarded request from
+// substituting the bytes while the signature still verifies. Without it a relay could
+// replace the content of a write and the Node would still accept the proof, because
+// the proof would cover the path and the operation but not what was written.
+const DataMarkerPrefix = "data="
+
 // CanonicalNodeOperation builds the exact bytes a Node proof signs.
 //
 // The Node receives a reconstructed channel request rather than the original HTTP
@@ -322,7 +336,14 @@ const EncryptMarker = "encrypt=1"
 // encrypt is a plain parameter rather than a variadic element because it is a
 // property of every operation, not of one. It appends EncryptMarker only when true,
 // so the canonical form of a request that did not ask for encryption is unchanged.
-func CanonicalNodeOperation(nodeID string, keyID string, operation string, scope string, path string, offset int64, length int64, requestID string, timestampMS int64, nonce string, encrypt bool, argv ...string) string {
+//
+// dataDigest is the lowercase SHA-256 hex of the request payload, or the empty string
+// when the request carries none. It is a plain parameter for the same reason encrypt
+// is, and it appends DataMarkerPrefix plus the digest only when it is non-empty, so
+// the canonical form of a request without a payload is unchanged. The digest is
+// signed rather than the bytes because a canonical form is a text the two sides
+// rebuild independently, and a payload can be megabytes of arbitrary bytes.
+func CanonicalNodeOperation(nodeID string, keyID string, operation string, scope string, path string, offset int64, length int64, requestID string, timestampMS int64, nonce string, encrypt bool, dataDigest string, argv ...string) string {
 	fields := []string{
 		SchemeNode,
 		strconv.Itoa(ProofVersion),
@@ -343,6 +364,9 @@ func CanonicalNodeOperation(nodeID string, keyID string, operation string, scope
 	}
 	if encrypt {
 		fields = append(fields, EncryptMarker)
+	}
+	if dataDigest != "" {
+		fields = append(fields, DataMarkerPrefix+dataDigest)
 	}
 	return strings.Join(fields, "\n")
 }

@@ -408,7 +408,10 @@ Then each verifier enforces only its own configured mode without automatic downg
 
 ### Assumptions
 
-- Protected operations remain read-only: `file.list`, `file.stat`, and `file.read`.
+- Protected operations were read-only when this document was written: `file.list`,
+  `file.stat`, and `file.read`. `file.write` and `command.exec` are now protected as
+  well, and a replay of either repeats a durable side effect; the residual risk is
+  recorded in `docs/permission-design.md`.
 - Callers already receive credentials through an out-of-band channel.
 - Host clocks can be synchronized closely enough for bounded windows, but final tolerances are undecided.
 - Short cross-restart replay windows may be acceptable for read-only requests if explicitly accepted per verifier.

@@ -63,6 +63,17 @@ func signRequest(t *testing.T, request protocol.Request, credential security.Cre
 		t.Fatalf("NewNonce() = %v, want nil", err)
 	}
 	timestamp := time.Now().UnixMilli() - ageMS
+	// The command and the payload digest are bound only for the operation that owns
+	// them, which is the rule the Node applies. A helper that always appended them
+	// would produce a proof the Node refuses for every other operation.
+	var argv []string
+	if request.Operation == protocol.OperationCommandExec {
+		argv = request.Argv
+	}
+	dataDigest := ""
+	if request.Operation == protocol.OperationFileWrite {
+		dataDigest = security.BytesDigest(request.Data)
+	}
 	canonical := security.CanonicalNodeOperation(
 		request.NodeID,
 		credential.KeyID,
@@ -75,6 +86,8 @@ func signRequest(t *testing.T, request protocol.Request, credential security.Cre
 		timestamp,
 		nonce,
 		request.Encrypt,
+		dataDigest,
+		argv...,
 	)
 	request.NodeAuth = security.Proof{
 		Scheme:      security.SchemeNode,

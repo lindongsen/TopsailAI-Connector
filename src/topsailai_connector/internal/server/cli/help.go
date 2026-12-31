@@ -77,9 +77,12 @@ OPERATIONS
                reported on stderr. A non-zero exit status is a successful
                execution, so this program still exits 0.
 
-  file.write is refused by the Node in this version. It is not listed as an
-  operation because a help text that offered it would be offering something that
-  cannot work.
+  file.write   Replace one file inside a scope with the bytes given by --data.
+               The write is an atomic replace: the bytes go to a temporary
+               file in the target's own directory and are renamed over the
+               target, so a failure leaves the old file whole. A payload is
+               capped at 256 KiB, and the digest of the payload is bound into
+               the node proof, so a relay cannot change what is written.
 
 SUBCOMMANDS
   node detail   Ask the Server what it knows about one Node.
@@ -157,6 +160,18 @@ FLAGS
         without at least one --arg. There is no environment variable for it,
         because a command line is a list and an environment value would need a
         second grammar to split it.
+
+  --data VALUE
+        The bytes to write for file.write. The value is written exactly as
+        given, with no newline added and no escape processing, so an empty
+        --data writes zero bytes and truncates the file. The payload is capped
+        at 256 KiB; a larger value is refused before anything is sent.
+
+        --data is refused for every other operation, and file.write is refused
+        without it. There is no environment variable for it, because a payload
+        is bytes and an environment value would need a second grammar to carry
+        them. The value is never echoed in an error message, because a payload
+        may be a secret.
 
   -o PATH, --output PATH
         Write the result to a local file instead of stdout. The path is local,
@@ -489,6 +504,56 @@ EXAMPLE
   {{program}} --scope project --path big.log --offset 0 --length 65536 file.read
   {{program}} --scope project --path notes.md -o - file.read
 `)
+	case "file.write":
+		return replaceProgram(program, `NAME
+  {{program}} file.write - replace one file inside a scope
+
+SYNOPSIS
+  {{program}} [FLAGS] --scope NAME --path PATH --data VALUE file.write
+
+DESCRIPTION
+  Replaces one file inside a scope with the bytes given by --data. The value is
+  written exactly as given: no newline is added and no escape is processed, so
+  an empty --data writes zero bytes and truncates the file.
+
+  The write is an atomic replace. The bytes go to a temporary file in the
+  target's own directory, that file is flushed and closed, and only then is it
+  renamed over the target. A failure at any step leaves the target exactly as
+  it was, so a reader never sees a half-written file.
+
+  A payload is capped at 256 KiB. A larger value is refused before anything is
+  sent, and the Node refuses it with too_large without creating a file.
+
+  The digest of the payload is bound into the node proof, so a relay that
+  changes the bytes of a forwarded write produces a request the Node refuses
+  rather than a file with different content.
+
+  A symlink target is refused rather than followed, because following it would
+  write to a file the caller did not name and replacing it would destroy the
+  link. A directory, a fifo or a device is refused with invalid_argument. The
+  mode of an existing file is preserved; a new file is created 0644.
+
+  The output is one line, with the field name and the byte count separated by a
+  tab:
+
+    size	16
+
+  The answer does not report whether the file existed before, so a write-only
+  grant is not an existence oracle.
+
+  Requires the write permission on the scope. Without it the Node answers
+  denied.
+
+EXIT STATUS
+  0   The file was written.
+  1   The request failed. See the error codes in {{program}} --help.
+  2   The command line was rejected.
+
+EXAMPLE
+  {{program}} --scope project --path notes.md --data "hello" file.write
+  {{program}} --scope project --path notes.md --data "" file.write
+  {{program}} --scope project --path notes.md --data "hello" --json file.write
+`)
 	case "command.exec":
 		return replaceProgram(program, `NAME
   {{program}} command.exec - run one command line inside a scope
@@ -572,8 +637,8 @@ DESCRIPTION
 
   With an operation name, prints the help for that operation only.
 
-  The accepted operation names are file.list, file.stat, file.read and
-  command.exec.
+  The accepted operation names are file.list, file.stat, file.read, file.write
+  and command.exec.
 
 EXIT STATUS
   0   The help was printed.

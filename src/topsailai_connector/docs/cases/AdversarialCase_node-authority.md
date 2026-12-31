@@ -166,20 +166,19 @@ policy, not on a name the caller supplies. A request carrying a field no enabled
 operation uses is refused rather than ignored, so a `subject` claim cannot be smuggled
 in beside a legitimate request.
 
-### AC-NODE-20: Ask for an operation that is not implemented
+### AC-NODE-20: Ask for an operation outside the vocabulary
 
-**Precondition:** `project: [write, exec]`.
+**Precondition:** `project: [read, write, exec]`.
 
-**Action:** Send `file.write`.
+**Action:** Send `file.delete`.
 
 **Expected:** `unsupported_operation`. A grant cannot create an implementation, so a
-policy that grants a future operation does not enable it.
+policy that grants every permission does not enable an operation the binary does not
+know.
 
-**Why this case exists:** `command.exec` is implemented and is therefore not part of
-this case. The pair of operations is what makes the version gate visible: `write` is
-declared so a second-version policy parses, and `exec` is declared and implemented, so
-only `write` answers `unsupported_operation`. A case that listed both would have to be
-inverted the moment either one landed, which is what happened here.
+**Why this case exists:** every declared operation is implemented now, so the version
+gate is only visible for a name outside the vocabulary. The answer must not disclose
+whether the name is a near miss or a future operation.
 
 ### AC-NODE-21: Ask for an operation by an alias
 

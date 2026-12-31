@@ -44,10 +44,11 @@ resolve it, not because the Node noticed the two dots.
 
 ## Why the fence is the whole risk
 
-The first version is read-only, so it cannot corrupt data. The only thing it can
-do wrong is hand out a file it should not, and every such mistake is a fence
-mistake. That is why the fence is the component with the most adversarial tests
-and the one that must be right before anything else is built.
+The first version was read-only, so it could not corrupt data. The only thing it
+could do wrong was hand out a file it should not, and every such mistake is a fence
+mistake. A write adds a second way to get the fence wrong, so the fence is still the
+component with the most adversarial tests and the one that must be right before
+anything else is built.
 
 ## What this feature does not do
 

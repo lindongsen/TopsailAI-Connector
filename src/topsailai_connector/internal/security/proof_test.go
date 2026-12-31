@@ -115,7 +115,7 @@ func TestProofValidateMatchesParseProof(t *testing.T) {
 func TestSignAndVerify(t *testing.T) {
 	secret := testSecret(t)
 	other := testSecret(t)
-	canonical := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("a", NonceHexLength), false)
+	canonical := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("a", NonceHexLength), false, "")
 
 	signature := Sign(secret, canonical)
 	if err := VerifySignature(secret, canonical, signature); err != nil {
@@ -134,20 +134,20 @@ func TestSignAndVerify(t *testing.T) {
 func TestVerifySignatureRefusesChangedCanonical(t *testing.T) {
 	secret := testSecret(t)
 	nonce := strings.Repeat("a", NonceHexLength)
-	original := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false)
+	original := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false, "")
 	signature := Sign(secret, original)
 
 	changed := []string{
-		CanonicalNodeOperation("node_other", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "other", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.stat", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "tool", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "b.txt", 0, 10, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 1, 10, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 11, "req_1", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_2", 1794470400000, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400001, nonce, false),
-		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("b", NonceHexLength), false),
+		CanonicalNodeOperation("node_other", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "other", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.stat", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "tool", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "b.txt", 0, 10, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 1, 10, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 11, "req_1", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_2", 1794470400000, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400001, nonce, false, ""),
+		CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, strings.Repeat("b", NonceHexLength), false, ""),
 	}
 	for index, canonical := range changed {
 		if err := VerifySignature(secret, canonical, signature); err == nil {
@@ -160,7 +160,7 @@ func TestVerifySignatureRefusesChangedCanonical(t *testing.T) {
 // be replayed into the other.
 func TestCanonicalInputsAreDomainSeparated(t *testing.T) {
 	client := CanonicalClientRequest("POST", "/v1/nodes/node_abc/operations", "-", "-", "req_1", 1, "nonce")
-	node := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 0, "req_1", 1, "nonce", false)
+	node := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 0, "req_1", 1, "nonce", false, "")
 	if strings.HasPrefix(node, SchemeClient) {
 		t.Errorf("node canonical input starts with the client scheme")
 	}
@@ -372,8 +372,8 @@ func TestReplayCacheConcurrentAdmitAdmitsOnce(t *testing.T) {
 // against a Node built after it.
 func TestCanonicalNodeOperationBindsTheEncryptFlag(t *testing.T) {
 	nonce := strings.Repeat("a", NonceHexLength)
-	plain := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false)
-	encrypted := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, true)
+	plain := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, false, "")
+	encrypted := CanonicalNodeOperation("node_abc", "operator", "file.read", "project", "a.txt", 0, 10, "req_1", 1794470400000, nonce, true, "")
 
 	if plain == encrypted {
 		t.Fatal("the encrypt flag did not change the canonical form")
@@ -390,5 +390,43 @@ func TestCanonicalNodeOperationBindsTheEncryptFlag(t *testing.T) {
 	lines := strings.Split(plain, "\n")
 	if len(lines) != 12 {
 		t.Fatalf("canonical form has %d lines, want 12: %q", len(lines), plain)
+	}
+}
+
+// TestCanonicalNodeOperationBindsTheDataDigest checks that the payload digest is
+// inside the signed text, so a relay cannot substitute the bytes of a write while
+// the proof still verifies.
+//
+// The empty digest must append nothing: the canonical form of every request that
+// carries no payload has to stay byte-identical to the form this function produced
+// before `file.write` existed, which is what keeps a CLI built before the feature
+// authenticating against a Node built after it.
+func TestCanonicalNodeOperationBindsTheDataDigest(t *testing.T) {
+	nonce := strings.Repeat("a", NonceHexLength)
+	first := BytesDigest([]byte("first payload"))
+	second := BytesDigest([]byte("second payload"))
+
+	withoutPayload := CanonicalNodeOperation("node_abc", "operator", "file.write", "project", "a.txt", 0, 0, "req_1", 1794470400000, nonce, false, "")
+	withFirst := CanonicalNodeOperation("node_abc", "operator", "file.write", "project", "a.txt", 0, 0, "req_1", 1794470400000, nonce, false, first)
+	withSecond := CanonicalNodeOperation("node_abc", "operator", "file.write", "project", "a.txt", 0, 0, "req_1", 1794470400000, nonce, false, second)
+
+	if withFirst == withSecond {
+		t.Fatal("two different payload digests produced the same canonical form")
+	}
+	if withFirst == withoutPayload {
+		t.Fatal("a payload digest did not change the canonical form")
+	}
+	if strings.Contains(withoutPayload, DataMarkerPrefix) {
+		t.Fatalf("canonical form = %q, want no data marker when the digest is empty", withoutPayload)
+	}
+	if !strings.HasSuffix(withFirst, "\n"+DataMarkerPrefix+first) {
+		t.Fatalf("canonical form = %q, want the data marker appended last", withFirst)
+	}
+
+	// The canonical form of a request with no payload is the exact text the
+	// pre-feature build produced: twelve lines, no marker.
+	lines := strings.Split(withoutPayload, "\n")
+	if len(lines) != 12 {
+		t.Fatalf("canonical form has %d lines, want 12: %q", len(lines), withoutPayload)
 	}
 }

@@ -43,20 +43,17 @@ Feature: The Node controls every permission
     When the caller stats "note.txt" on scope "project"
     Then the caller receives the code "denied"
 
-  # The code is `unsupported_operation`, not `denied`, and that is deliberate.
-  # docs/API.md requires an unknown operation name and a declared-but-disabled
-  # name to return the same code, so a caller cannot enumerate the vocabulary by
-  # comparing the two answers. Answering `denied` here would make the two
-  # distinguishable. The property under test is unchanged: a Node refuses an
-  # operation it does not implement even when the policy grants the permission.
-  #
-  # `file.write` is the only operation left in that state. `command.exec` used to
-  # be asserted here and is now implemented, so its authority coverage moved to
-  # command-exec.feature, which asserts both the granted path and the refusal for
-  # a scope without the grant. The property did not change; the operation did.
-  Scenario: A write is refused even when the policy grants it
+  Scenario: A granted write succeeds
     Given a policy that grants write on scope "project"
     When the node loads the policy
     Then the node starts
-    When the caller writes "note.txt" on scope "project"
-    Then the caller receives the code "unsupported_operation"
+    When the caller writes "note.txt" on scope "project" with "hello"
+    Then the write succeeded
+    And the file "note.txt" inside the scope contains "hello"
+
+  Scenario: A scope with no write grant refuses a write
+    Given a policy that grants read on scope "project"
+    When the node loads the policy
+    Then the node starts
+    When the caller writes "note.txt" on scope "project" with "hello"
+    Then the caller receives the code "denied"

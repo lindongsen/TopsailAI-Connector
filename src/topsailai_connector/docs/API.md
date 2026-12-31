@@ -384,20 +384,24 @@ cannot disagree about a missing field.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `operation` | string | yes | One of `file.list`, `file.stat`, `file.read`, `command.exec` |
+| `operation` | string | yes | One of `file.list`, `file.stat`, `file.read`, `file.write`, `command.exec` |
 | `scope` | string | yes | A scope name the Node's policy defines |
-| `path` | string | depends | Relative path inside the scope. Required for `file.stat` and `file.read`; optional for `file.list`; for `command.exec` it is the working directory and an empty value means the scope root |
+| `path` | string | depends | Relative path inside the scope. Required for `file.stat`, `file.read` and `file.write`; optional for `file.list`; for `command.exec` it is the working directory and an empty value means the scope root |
 | `offset` | int64 | no | Byte offset for `file.read`. Default `0` |
 | `length` | int64 | no | Byte count for `file.read`. `0` means up to the response cap |
-| `data` | base64 | no | Reserved for `file.write`. Refused in the first version |
+| `data` | base64 | depends | The bytes to write for `file.write`, capped at 256 KiB. Required for `file.write` and refused for every other operation |
 | `argv` | string array | depends | The command line for `command.exec`: the first element is the program and each later element is one argument. Required for `command.exec` and refused for every other operation |
 | `encrypt` | bool | no | Ask the Node to seal the response payload with a key derived from the node credential. Default `false` |
 
-`file.write` is refused with `unsupported_operation` even though the wire contract
-declares it. The refusal is at dispatch, not at advertisement, so it does not
-depend on the Server honouring what the Node advertised. An operation name outside
-the vocabulary gets the same `unsupported_operation` code, so a caller cannot
-enumerate the vocabulary by comparing the two answers.
+`file.write` is authorized by the `write` permission on the scope, so a scope whose
+grant omits `write` answers `denied`. The payload is capped at 256 KiB and a larger
+one answers `too_large` before the target is touched. The write is an atomic
+replace: the bytes go to a temporary file in the same directory and are renamed
+over the target, so a failed write leaves the previous content in place. The
+payload digest is bound into the node proof, so a captured request cannot be
+replayed with different bytes. An operation name outside the vocabulary answers
+`unsupported_operation`, so a caller cannot enumerate the vocabulary by comparing
+answers.
 
 `command.exec` is enabled. It is authorized by the `exec` permission on the scope,
 so a scope whose grant omits `exec` answers `denied` and the answer does not
@@ -435,6 +439,7 @@ carries no envelope fields of its own:
 | `file.list` | `entries`: array of `{name, type, size, mode, modified_at, is_symlink, link_target}` |
 | `file.stat` | `type`, `size`, `mode`, `modified_at`, `is_symlink`, `link_target` |
 | `file.read` | `content` (base64), `size`, `truncated` |
+| `file.write` | `size`: the number of bytes written |
 | `command.exec` | `stdout` (base64), `stderr` (base64), `exit_code`, `truncated` |
 
 `command.exec` reports the program's own exit status in `exit_code`. A non-zero
@@ -831,11 +836,11 @@ A caller who does not own the Node must ask the operator for the name. That is t
 same trust relationship as the node credential itself: the operator who can issue a
 credential can also state the scope it is for.
 
-The operation name is the one positional argument: `file.list`, `file.stat` or
-`file.read`. A second positional argument is refused rather than ignored, because
-an ignored argument is a command that did something other than what it looked like
-it did. Flags must precede the operation name, because Go's flag parser stops at
-the first non-flag argument.
+The operation name is the one positional argument: `file.list`, `file.stat`,
+`file.read`, `file.write` or `command.exec`. A second positional argument is
+refused rather than ignored, because an ignored argument is a command that did
+something other than what it looked like it did. Flags must precede the operation
+name, because Go's flag parser stops at the first non-flag argument.
 
 Rules:
 

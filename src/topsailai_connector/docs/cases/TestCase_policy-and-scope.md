@@ -317,17 +317,16 @@ duplicate is harmless, so refusing it would be pedantic.
 
 **Expected:** Startup fails.
 
-### TC-POL-39: `write` is a known permission but grants nothing in the first version
+### TC-POL-39: `write` is a known permission and grants `file.write`
 
-**Action:** Grant `write` on `project`, then send `file.write`.
+**Action:** Grant `write` on `project`, then send `file.write` with a payload.
 
-**Expected:** Startup succeeds, and the operation is refused with
-`unsupported_operation`. The permission is known so a second-version policy parses,
-and the operation is refused because it is not implemented.
+**Expected:** Startup succeeds, and the operation replaces the file.
 
 **Why this case exists:** it separates "the policy allows it" from "the binary
-implements it". A policy that grants `write` on a read-only binary must not make
-`write` work.
+implements it". A policy that grants `write` on a binary that does not implement
+`file.write` must not make `write` work, and the grant is the only gate now that the
+operation exists.
 
 ### TC-POL-40: `exec` is a known permission and grants `command.exec`
 
@@ -337,9 +336,9 @@ implements it". A policy that grants `write` on a read-only binary must not make
 **Expected:** Startup succeeds, and the operation runs.
 
 **Why this case exists:** it separates "the policy allows it" from "the binary
-implements it". `write` is still refused by the version gate (TC-POL-39), while `exec`
-is implemented, so the grant is the only gate. A policy that names `exec` is a policy
-that runs commands, and the operator who wrote it must know that.
+implements it". Both `write` and `exec` are implemented now, so each grant is the only
+gate for its own operation. A policy that names `exec` is a policy that runs commands,
+and the operator who wrote it must know that.
 
 ## Reload
 

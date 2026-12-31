@@ -715,9 +715,9 @@ package-zip-windows:
 # delivery whose purpose is "reach this machine", and it is stated in the summary
 # the packaging script prints.
 #
-# Every permission is granted, but only read, list and stat are implemented in this
-# version: file.write and command.exec are refused at dispatch, before the policy is
-# consulted, so granting them changes nothing a caller can observe.
+# Every permission is granted, and every grant is delivered: `write` enables
+# file.write and `exec` enables command.exec, so the grant list is a statement of
+# what a caller can do on that machine.
 #
 # The node id, the key id and the secret are generated here and compiled in, and
 # the same values are written to an env file beside the artifact at mode 0600, so

@@ -632,6 +632,7 @@ func transportName(transport protocol.FileTransportVersion) string {
 func advertisedOperations() []string {
 	candidates := []protocol.Operation{
 		protocol.OperationFileRead,
+		protocol.OperationFileWrite,
 		protocol.OperationFileList,
 		protocol.OperationFileStat,
 		protocol.OperationCommandExec,

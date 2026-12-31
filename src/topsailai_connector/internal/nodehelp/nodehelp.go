@@ -231,13 +231,12 @@ POLICY FILE
   Node restarts.
 
   grants says which permissions each scope allows. The permission names are read,
-  list and stat. A grant naming a scope that scopes does not define is refused, so
-  a typo fails startup instead of looking like a working policy.
+  list, stat, write and exec. A grant naming a scope that scopes does not define is
+  refused, so a typo fails startup instead of looking like a working policy.
 
-  write and exec are accepted by the parser but do nothing in this version:
-  file.write and command.exec are refused before the policy is consulted. A grant
-  that lists them starts the Node and grants nothing, so do not add them expecting
-  them to work.
+  write enables file.write and exec enables command.exec; neither is implied by
+  read. A file.write replaces the target atomically and refuses a payload larger
+  than 256 KiB, so a failed write leaves the previous content in place.
 
   An unknown key anywhere in the file is refused rather than ignored, because a
   typo in a security file that is silently skipped is worse than a crash. The file

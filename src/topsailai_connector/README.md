@@ -70,14 +70,14 @@ See `docs/permission-design.md` for the full contract.
 ## Status
 
 Implemented and verified. The listener, the dialer, the handshake, the CLI and the
-three read operations work, and the client and node HMAC boundaries are in place.
+five file operations work, and the client and node HMAC boundaries are in place.
 The permission model is recorded in `docs/permission-design.md`, the CLI interface
 in `docs/API.md`, the configuration surface in `docs/Environment_Variables.md`, and
 the test cases in `docs/cases/`.
 
-The first version is read-only for files: `file.list`, `file.stat` and `file.read`.
-`file.write` is refused at dispatch, so the refusal does not depend on what a Node
-advertises.
+`file.write` replaces a file inside a scope. It is authorized by the `write`
+permission, caps the payload at 256 KiB, and swaps the target atomically so a reader
+sees either the old file or the new one.
 
 `command.exec` runs one command line inside a scope. It is authorized by the `exec`
 permission, which is a separate grant rather than part of `read`, because a child
@@ -112,7 +112,7 @@ it without opening the source.
 
 | Skill | Audience | Answers |
 |---|---|---|
-| `skills/connector-client/` | The person calling a Node | The `cli` command, its flags, the three read operations, every error code |
+| `skills/connector-client/` | The person calling a Node | The `cli` command, its flags, the five operations, every error code |
 | `skills/connector-server-operations/` | The Server operator | Deploy, configure, expose the two surfaces differently, rotate a credential, troubleshoot |
 | `skills/connector-node-setup/` | The person running a Node | First-run order, the policy file, scope path rules, start, add and remove a credential |
 

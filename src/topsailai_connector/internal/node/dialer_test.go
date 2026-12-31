@@ -161,9 +161,9 @@ func TestDialerSendsHelloWithTunnelToken(t *testing.T) {
 // operations this binary implements, so a Node does not claim a capability it
 // cannot serve.
 //
-// `command.exec` is implemented and is advertised; `file.write` is not, and must
-// not appear. The count is asserted so a future operation cannot be added to the
-// advertisement without this test being updated deliberately.
+// Every operation in the vocabulary is implemented in this version, so all five
+// are advertised. The count is asserted so a future operation cannot be added to
+// the advertisement without this test being updated deliberately.
 func TestDialerAdvertisesEnabledOperations(t *testing.T) {
 	fixture := newDialerFixture(t, func(protocol.Hello) []protocol.Frame {
 		return []protocol.Frame{confirmFrame()}
@@ -178,13 +178,23 @@ func TestDialerAdvertisesEnabledOperations(t *testing.T) {
 
 	select {
 	case hello := <-fixture.hello:
+		advertised := make(map[string]bool, len(hello.Operations))
 		for _, operation := range hello.Operations {
-			if operation == string(protocol.OperationFileWrite) {
-				t.Fatalf("hello advertises %q, which this version does not implement", operation)
+			advertised[operation] = true
+		}
+		for _, operation := range []protocol.Operation{
+			protocol.OperationFileRead,
+			protocol.OperationFileList,
+			protocol.OperationFileStat,
+			protocol.OperationFileWrite,
+			protocol.OperationCommandExec,
+		} {
+			if !advertised[string(operation)] {
+				t.Fatalf("hello does not advertise %q, want every implemented operation", operation)
 			}
 		}
-		if len(hello.Operations) != 4 {
-			t.Fatalf("operations = %v, want the three read operations and command.exec", hello.Operations)
+		if len(hello.Operations) != 5 {
+			t.Fatalf("operations = %v, want the three read operations, file.write and command.exec", hello.Operations)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the node did not send hello")
