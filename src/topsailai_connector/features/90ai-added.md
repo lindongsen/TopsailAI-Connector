@@ -318,3 +318,24 @@ built a moment earlier survives; `make release` builds both with the release
 version. The packager derives the version from `VERSION` and the commit and
 reads it back out of the package, so a disagreeing caller fails instead of
 shipping an artifact that lies.
+
+## A scope path that names the executable's own directory
+
+A policy scope path may be the token `{{exe_dir}}` instead of an absolute path.
+The Node resolves it once at startup from `os.Executable()` and opens the
+directory the running executable sits in, so a package can expose "the folder
+the program runs from" without naming a path that only exists on the packaging
+host.
+
+The token must be the whole path: a path that mixes it with other text is
+refused at startup, because a partially substituted path would resolve to a
+directory nobody named. Every other path keeps the absolute-path rule, and the
+fence applies its usual checks to the resolved directory, so a symlink, a
+filesystem root, the home directory or the config directory is still refused
+unless the policy opted in.
+
+The resolution happens at startup rather than per request, so a scope means the
+same directory for the life of the process even if the binary is replaced
+underneath it. `os.Executable()` is used rather than `os.Args[0]`, because the
+latter is whatever the launcher typed: a relative path, a symlink or a bare
+name found on `PATH`.
